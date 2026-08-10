@@ -1,0 +1,43 @@
+{
+  "name": "mcp-rss-reader",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "tail": "wrangler tail --format pretty",
+    "db:create": "wrangler d1 create mcp-rss-reader",
+    "db:migrate:local": "wrangler d1 migrations apply mcp-rss-reader --local",
+    "db:migrate": "wrangler d1 migrations apply mcp-rss-reader --remote",
+    "db:console": "wrangler d1 execute mcp-rss-reader --remote --command",
+    "db:seed:local": "node seed/generate.ts > seed/local.sql && wrangler d1 execute mcp-rss-reader --local --file seed/local.sql",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "typecheck": "oxlint --type-aware --type-check",
+    "check": "pnpm format:check && pnpm typecheck && pnpm test",
+    "cf-typegen": "wrangler types"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.0.0",
+    "@std/ulid": "jsr:1.0.0-rc.4",
+    "hono": "^4.6.0",
+    "htmlparser2": "^10.0.0",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "oxfmt": "^0.62.0",
+    "oxlint": "^1.77.0",
+    "oxlint-tsgolint": "^7.0.2001",
+    "vitest": "^4.1.10",
+    "wrangler": "^4.0.0"
+  },
+  "volta": {
+    "node": "24.19.0"
+  },
+  "packageManager": "pnpm@11.20.0+sha512.9a6f330a95b66446ea088faf1521405a8a01f07fde7124cc9958dfed52d4bb436737e65b08f85f37b46fcba375092558ac51262b816844b22f63406ed166bfee"
+}

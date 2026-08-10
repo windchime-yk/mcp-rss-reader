@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn",
+    "perf": "warn"
+  },
+  "rules": {
+    // D1 はクエリ数に上限があり、トランザクションも無い。
+    // チャンクごとの逐次実行と1起動1フィードは CPU time を守るための意図的な設計で、
+    // Promise.all 化はこのコードベースでは誤り
+    "no-await-in-loop": "off"
+  },
+  "ignorePatterns": [".wrangler/**", "dist/**", "worker-configuration.d.ts"],
+  "overrides": [
+    {
+      "files": ["**/*.spec.ts"],
+      "rules": {
+        "typescript/no-non-null-assertion": "off"
+      }
+    }
+  ]
+}

@@ -1,0 +1,478 @@
+# MCP機能つきRSSリーダー 仕様書
+
+## 概要
+
+Cloudflare Workers 上でホストする自分専用の RSS リーダー。Web UI と MCP サーバーの二つの入口を持つ。
+
+**閲覧・検索・既読・スター管理は両方の入口からできる。** 購読の追加・削除は Web UI のみ（MCP ツールには含めない）。
+
+二つの入口が同じ操作を持つため、規則はドメイン層に閉じ込め、MCP と Web はどちらも薄いアダプタに留める。
+
+```
+domain/     規則。外部ライブラリにも D1 にも fetch にも依存しない
+  value-object/  値オブジェクト。1ファイル1クラス
+    article-id.ts / feed-id.ts / dedup-key.ts   識別子
+    instant.ts                                  時点（ISO8601 を保証）
+    limit.ts / search-term.ts / before-timestamp.ts
+    identifier.ts                               ID 3種が共有する検証
+  article.ts  未読の定義、一括既読の対象判定
+  feed.ts     取得ポリシー（失敗の重み・閾値・バックオフ）、取得状況の判定
+  ports.ts    リポジトリと Clock と Fetcher の形
+app/        ユースケース。ドメインとリポジトリを組み合わせる
+  reading.ts     閲覧・検索・既読・スター
+  refreshing.ts  Cron の取得処理
+infra/      実装。SQL と HTTP はここにだけ置く
+  d1-repositories.ts / feed-fetcher.ts / clock.ts / container.ts
+adapters/   入口。呼ぶだけ
+  mcp.ts / web/routes.tsx / web/layout.tsx / scheduled.ts
+lib/        パーサ・文字コード判定
+```
+
+テストは実装に隣接させる（`*.spec.ts`）。DI コンテナは入れず、`infra/container.ts` の関数2つで組み立てる。
+
+**ドメイン層が依存してよい外部ライブラリは zod と `@std/ulid` だけ。** `@std/ulid` は `Identifier.generate()` のため。「ID は ULID である」は採番の方式を決めるドメインの規則なので、永続化層が `ulid()` を直接呼ぶのではなくドメインを通す。 値オブジェクトの不変条件を zod スキーマで書くためである。値の正しさを手書きの `if` で表すと条件の書き漏らしに気付けないので、ここは宣言的な記述に寄せる。zod は境界（MCP の `inputSchema`）で既に使っておりバンドルにも載っているため、追加コストは無い。それ以外のライブラリは境界と infra に置く。
+
+**値オブジェクトはクラスで表現する。** 生成は静的ファクトリ `from()` のみ（コンストラクタは外から呼べない）。`Limit` と `BeforeTimestamp` は「クランプ関数を呼び忘れる」経路が存在しないので、上限超過や未来時刻の指定が入口をすり抜けない。
+
+共通部分は `ValueObject<T>` にまとめる。保持・`value`・`equals`・`toJSON` がここにある。`from()` は検証内容が型ごとに違う（ID の長さ検査／件数のクランプ／空白のみの棄却）ので各クラスが実装する。共通なのは名前だけである。
+
+```ts
+export abstract class ValueObject<T extends string | number> {
+  protected abstract readonly raw: T;
+
+  protected constructor(value: T) {
+    const r = this.schema().safeParse(value);
+    if (!r.success) throw new InvalidValueError(this.constructor.name, value, ...);
+  }
+
+  /** 不変条件。モジュールレベルの定数を返す（毎回組み立てない） */
+  protected abstract schema(): ZodType<T>;
+
+  get value(): T { return this.raw; }
+  equals(other: this): boolean { return this.raw === other.raw; }
+  toJSON(): T { return this.raw; }
+}
+
+// このアプリが採番する識別子（ArticleId / FeedId）は ULID。
+// DedupKey は採番した識別子ではないので、ここには含めない
+export abstract class Identifier extends ValueObject<string> {
+  protected schema() { return ULID_SCHEMA; }
+}
+
+export class ArticleId extends Identifier {
+  private constructor(protected readonly raw: string) { super(raw); }
+
+  static from(raw: string): ArticleId { return new ArticleId(normalizeId(raw)); }
+}
+```
+
+**採番は `Identifier.generate()` を通す。** 静的メソッドの `this` 型でサブクラスの `from` を要求しているので、`ArticleId.generate()` の戻り値は `ArticleId` になる。採番した値も `from` を通るため、不変条件の検査は生成経路でも走る。
+
+**小文字の ULID は直さずに弾く。** Crockford Base32 の仕様上は大小を区別しないが、この ID はアプリが採番して呼び出し側へ渡した不透明な値であり、大小の揺れは呼び出し側が壊した証拠である。黙って大文字化すると、ID を書き換えている実装の存在に気付けないうえ、スキーマの `.uppercase()` が絶対に発火しなくなり「大文字であること」が宣言だけの飾りになる。
+
+`from` が落とすのは前後の空白だけ（`trimId`）。空白は値の表記ではなく転送経路の混入なので、これは変換してよい。
+
+> 値そのものを丸める `Limit` とは扱いが違う。件数上限は「10000 件ほしい」という**要求の程度**なので丸めて応じられるが、ID は特定の1件を指す**同一性**なので、違う表記は違うものとして扱う。
+
+> **スキーマに変換を書いても効かない。** 保持する値はサブクラスの parameter property が受け取った引数であり、`safeParse` の出力ではない。`.trim()` や `.toUpperCase()` をスキーマに書いても捨てられる。正規化は必ず `from` で行うこと。
+
+**`DedupKey` を `Identifier` に含めてはならない。** あれは配信側の `guid`（任意文字列。URL 丸ごとのこともある）か正規化 link のハッシュであって、採番した識別子ではない。一緒にすると上限を `DedupKey` 側の緩さに合わせざるを得ず、ULID であるはずの `ArticleId` が500文字の任意文字列を受け付けてしまう。`DedupKey` は大文字化もしない（`guid` は大小を区別するため、揃えると別記事を同一視する方向の事故になる）。
+
+**中間の基底に `raw` は置けない。** 保持を集約すると `ArticleId` と `FeedId` が構造的に同じ型になり、取り違えを検出できなくなる。共通化できるのは `schema()` までで、保持の宣言と `from` は各クラスに残る。これが削れない最小の記述である。
+
+**不変条件は基底のコンストラクタで検査する。** 生成経路がどれだけ増えても、検査を通らないインスタンスは存在しえない。「検証関数を呼び忘れる」経路が塞がる。
+
+`schema()` は**メソッドでなければならない**。`super()` はサブクラスの parameter property 代入より先に走るため、インスタンスフィールドとして持たせるとその時点で `undefined` になる。同じ理由で検査対象は `this` ではなく引数で受ける。スキーマ自体はモジュールレベルの定数として1度だけ組み立てる。
+
+**違反は `InvalidValueError` に統一する。** `ZodError` をそのまま外へ出さない。zod を使っているのは domain の実装都合であって、呼び出し側が知るべきことではない。
+
+**正規化と検証は役割を分ける。** `from` は外から来た雑な値をどう受け止めるかを型ごとに決め（trim する／丸める／`null` を返す）、スキーマはその結果が型の約束を満たすかだけを見る。したがってスキーマ違反で例外が飛ぶのは、外部入力が汚いときではなく**正規化の実装が壊れているとき**である。
+
+| 型 | `from` の受け止め方 | スキーマの不変条件 |
+|----|--------------------|------------------|
+| `ArticleId` / `FeedId` | trim のみ（大小は直さない） | `z.ulid().uppercase()` |
+| `DedupKey` | trim のみ（大小は区別する） | 1〜500文字 |
+| `Limit` | 未指定・不正値は既定値、範囲外は丸める | 1〜`MAX` の整数 |
+| `SearchTerm` | trim。空なら `null` を返す | 空でない |
+| `Instant` | `from` は Date、`parse` は RFC 822 も受けて ISO 化 | ISO8601(UTC) そのもの（往復で確認） |
+
+`Instant` だけ `refine` で往復比較をしている。`z.iso.datetime()` では足りない。あれは `2026-08-08T12:00:00Z` のような正規化前の表記も通すため、RFC 822 や秒精度違いのまま保持されると文字列比較（`isSameOrBefore`）と SQL の範囲指定が壊れる。
+
+検証のコストは1ティック（50記事・約250インスタンス）で 0.139ms、CPU 予算 10ms の 1.4% に収まる（手書き検査では 0.128ms だったので、zod 化による増加は 0.011ms）。
+
+**保持 `raw` をサブクラスに宣言させるのが型安全の要である。** TypeScript は構造的部分型なので、「class である」だけでは区別されない。`ArticleId` と `FeedId` は形が同じになり、取り違えても型検査を通ってしまう。`private constructor` でも防げない（静的側の性質であり、インスタンス型の互換性には効かない）。
+
+private / protected メンバは「どの宣言に由来するか」で区別される。実データを基底へ集約すると宣言が1箇所になって区別が失われるので、`protected abstract readonly raw` として各サブクラスに宣言させる。**判別のためだけの標識は持たない。保持そのものが名前的型付けを兼ねる。**
+
+これで4つが同時に効く。
+
+| | |
+|---|---|
+| 取り違えの代入 | TS2322 / TS2445 |
+| `equals` の引数違い | TS2345 |
+| `raw` の宣言忘れ | TS2515（`abstract` による強制） |
+| `.value` の公開 | 基底の getter が担うので通る |
+
+ブランドを文字列リテラルの型引数で渡す方式（`ValueObject<string, "ArticleId">`）も動くが、綴りの揺れと重複をコンパイラが検出できないため採らない。判別専用フィールドを各クラスに置く方式も、`abstract` で強制すれば書き忘れは防げるが、保持で兼ねられるものをわざわざ増やす理由がない。
+
+`T` をプリミティブに制限しているのは、基底の `equals` が `===` で足りる範囲に限るため。`BeforeTimestamp` は `Instant` と「丸めたか」の2値を持ち参照比較になってしまうので、この基底には乗せない。
+
+`toJSON()` は基底に置く。実装しないと保持用の private フィールドが `{"raw": ...}` として JSON に出てしまい、MCP のレスポンス形状が変わる。逆に `toString()` は定義しない。暗黙の文字列化に頼っていた箇所は `.value` を明示する。
+
+`toJSON()` / `toString()` を実装しているため、MCP の `JSON.stringify` と JSX にはそのまま素の文字列として出る。永続化層では `.value` で中身を取り出して D1 にバインドする。
+
+**構成**
+
+| 層 | 採用 |
+|----|------|
+| ランタイム | Cloudflare Workers（Hono）、無料プラン |
+| Web UI | hono/jsx によるサーバーレンダリング |
+| MCP | `@modelcontextprotocol/server` の `McpServer` + 同パッケージの `createMcpHandler()` をステートレスで fetch ハンドラに配置 |
+| データ | D1 |
+| 定期取得 | Cron Triggers（毎分1本） |
+| パーサ | htmlparser2（SAX モード） |
+| ULID | `@std/ulid`（JSR） |
+| 想定規模 | フィード20件程度 |
+
+MCP 2026-07-28 仕様でプロトコルコアがステートレス化されたため、Durable Object を使わずに Workers 上で完結できる。
+
+`agents` パッケージは使わない。`createMcpHandler` を提供しているが、それが期待する `McpServer` は `@modelcontextprotocol/sdk`（別パッケージ）のもので、本プロジェクトが使う `@modelcontextprotocol/server` とは型が噛み合わない。後者が同名の関数を持っているので、そちらを直接使う。
+
+**開発ツールは Oxc に統一する。**
+
+| 用途 | コマンド |
+|------|---------|
+| リント | `pnpm lint`（oxlint） |
+| 整形 | `pnpm format`（oxfmt。Markdown は対象外） |
+| 型検査 | `pnpm typecheck`（`oxlint --type-aware --type-check`） |
+| テスト | `pnpm test`（vitest） |
+
+型検査は `tsc --noEmit` ではなく oxlint の型認識モードで行う。`oxlint-tsgolint` が typescript-go を同梱しているため、`typescript` パッケージへの依存を持たない。この機能は Oxc 公式で experimental 扱いである点に留意する。
+
+---
+
+## データモデル
+
+```sql
+CREATE TABLE feeds (
+  id                   TEXT PRIMARY KEY,        -- ULID
+  url                  TEXT NOT NULL UNIQUE,
+  title                TEXT,
+  etag                 TEXT,
+  last_modified        TEXT,
+  enabled              INTEGER NOT NULL DEFAULT 1,
+  consecutive_failures INTEGER NOT NULL DEFAULT 0,
+  last_success_at      TEXT,                    -- 取得状況の判定に使う
+  last_error           TEXT,                    -- 直近の失敗理由（画面に出す）
+  disabled_at          TEXT,                    -- 無効化した時刻
+  next_fetch_at        TEXT NOT NULL,
+  created_at           TEXT NOT NULL
+);
+
+CREATE INDEX idx_feeds_due ON feeds (enabled, next_fetch_at);
+
+CREATE TABLE articles (
+  id           TEXT PRIMARY KEY,   -- ULID（内部ID・MCPに露出）
+  feed_id      TEXT NOT NULL REFERENCES feeds(id),
+  dedup_key    TEXT NOT NULL,      -- guid、なければ正規化linkのハッシュ
+  url          TEXT NOT NULL,      -- 生URL（正規化前・デバッグ用兼リンク先）
+  title        TEXT NOT NULL,
+  body_html    TEXT,               -- RSSに入っていた本文をそのまま
+  body_text    TEXT,               -- タグを剥がしたもの（検索対象）
+  published_at TEXT,
+  fetched_at   TEXT NOT NULL,
+  read_at      TEXT,
+  starred_at   TEXT,
+  UNIQUE (feed_id, dedup_key)
+);
+
+CREATE INDEX idx_articles_unread
+  ON articles(feed_id, read_at, starred_at, fetched_at);
+```
+
+**未読の定義**：`read_at IS NULL AND starred_at IS NULL`。スター済みは「後で読む」として未読一覧・未読数の両方から除外する。
+
+### 記事の同一性
+
+- **主キーは ULID**。`guid` は任意文字列（URL 丸ごと、記号入りの長文）が来るため MCP ツールの引数には向かない。ULID は26文字固定で LLM が壊しにくく、配信側が `guid` を変えても内部 ID が動かないので既読状態が保たれる
+- **重複判定は `dedup_key`**。`guid` があればそれを使う（`isPermaLink` の値は問わない）。無ければ正規化した `link` のハッシュ
+- **URL 正規化は denylist 方式**に限定する。`utm_*` / `fbclid` / `gclid` とフラグメントだけを落とす。`?p=123` のような記事 identity そのものになるパラメータを消してはならない
+
+> 事故の方向が非対称である。重複が出る方向は未読にノイズが混じるだけで気づけるが、別記事が同一視される方向は記事が静かに消えて気づけない。正規化は常に「やりすぎない」側に倒す。
+
+### 時刻列の扱い
+
+時刻はすべて ISO8601（UTC）で持つ。`Instant` がそれを保証し、生成経路を3つに分ける。
+
+| 入口 | 用途 | 読めなかったとき |
+|------|------|-----------------|
+| `Instant.from(Date)` | アプリが時刻を作る | — |
+| `Instant.restore(string)` | アプリが書いた列を読む（`fetched_at`, `next_fetch_at`） | 例外。データ破損を隠さない |
+| `Instant.parse(string)` | 外部由来を読む（`published_at`） | `null` |
+
+`published_at` だけ扱いが違うのは、これがフィードの配信した生文字列だからである。RSS の `pubDate` は RFC 822（`Mon, 08 Aug 2026 12:00:00 GMT`）で来るため ISO とは限らない。`parse` が両方を受けて ISO に正規化し、読めなければ `null` に倒す。
+
+### 本文の扱い
+
+- RSS に入っている `content:encoded` / `description` はそのまま保存する。すでに取得したレスポンスの中にあるため追加コストはゼロ
+- **実サイトの本文再取得はしない**。リンク切れ、paywall、本文抽出の複雑さ、CPU time をすべて回避する。要約止まりのフィードは生 URL を返して元サイトへ案内する
+- 上記により**保持期間は無期限**。本文削除タイマー・再取得・書き戻しの仕組みは持たない
+- 無料プランの D1 は **500MB 上限**（10GB は有料）。1記事数KB・年110MB程度の見込みで、4〜5年分の余裕がある。無限ではない
+
+---
+
+## 正常系
+
+### 取得フロー（Cron）
+
+Cron は `* * * * *`（毎分）を1本だけ登録し、1回の起動で処理するフィードを **1本に絞る**（`FEEDS_PER_TICK`、既定 1）。
+
+1. `enabled = 1` かつ `next_fetch_at <= now()` のフィードを選ぶ
+2. `ETag` / `If-Modified-Since` を付けて取得
+3. `304 Not Modified` なら記事処理をスキップ（失敗として数えない）
+4. SAX パースで必要フィールドだけ抽出し、`dedup_key` で衝突を見て新規のみ ULID を発行して insert
+5. 成功時は `consecutive_failures = 0`、`next_fetch_at = now + 取得間隔`
+
+20フィードなら全周が20分程度で回る。
+
+**設定値**は `wrangler.jsonc` の `vars` に置き、`infra/container.ts` で読んでポリシーに渡す。
+
+| var | 既定 | 意味 |
+|-----|------|------|
+| `FETCH_INTERVAL_MIN` | 45 | 通常時の取得間隔（分）。`next_fetch_at` の基準 |
+| `FEEDS_PER_TICK` | 1 | 1回の Cron で処理するフィード数 |
+
+未設定・数値でない・1未満の場合は既定値に倒す。例外にはしない。設定ミスで取得が止まる、あるいは毎分叩きに行くよりは、既定に戻して動き続けるほうが害が小さいため。既定値は `domain/feed.ts` の `DEFAULT_POLICY` が持つ。
+
+**この方式を採る理由**：Cron Trigger の CPU time は無料プランで 10ms。`fetch()` や D1 クエリの待ち時間は CPU time に含まれないが、XML パースは丸ごと乗る。20本を一括処理すると10msを大幅に超える。加えて Cron は失敗しても自動リトライされないが、1本ずつなら CPU 超過で落ちても `next_fetch_at` が進んでいないため次のティックが自然に拾い、リトライ不在を設計で埋められる。
+
+### パースの打ち切り
+
+CPU time を守るため、パーサに2つの上限を置く。
+
+- **既知記事が3件連続したら中断する。** 大半のティックは新着ゼロなので、ここで止まることで走査がほぼゼロコストになる（200件・520KB のフィードで全走査 1.3ms に対し 0.01ms）。1件で止めないのは、配信側が過去記事を後から挿し込む（バックフィル）ことがあるため
+- **1ティックで取り込む新規記事は50件まで**（`MAX_NEW_ITEMS_PER_TICK`）。記事1件あたり本文のタグ剥がしに約0.05ms かかるので、上限が無いと大きなフィードの初回取得で10msを使い切り、ティックごと落ちて永久に再試行になる
+
+### 新規購読時
+
+初回取得で **新しい方から最大50件**を取り込み、**未読のまま積む**。
+
+上限を超えた古い記事は取り込まれず、次のティックにも持ち越さない。既知3件連続の打ち切りが先に効くため、続きには到達しないからである。結果として「初回は新しい方から50件、以降は新着を追う」という挙動になる。
+
+これは意図した割り切りである。RSS は元々直近N件しか配信せず、このアプリの中心は未読消化であってアーカイブではない。
+
+> 分割取り込みで全件を追う案は検討して捨てた。既知キーは直近100件しか読まないため、打ち切り条件を緩めると窓の外の記事を毎ティック「新規」と誤認し、`INSERT OR IGNORE` で重複は防げるものの本文処理と D1 書き込みを永久に空回りさせる。全件アーカイブを要件にするなら、取り込み済み位置を `feeds` に持たせる必要がある。
+
+### MCP ツール
+
+| ツール | 引数 | 返却 |
+|--------|------|------|
+| `list_feeds` | — | フィード行（id, url, title, enabled, 失敗回数, 最終取得, 最終エラー） |
+| `get_unread` | `feed_id?`, `limit?` | id / title / feed / published_at / fetched_at / starred_at（本文なし） |
+| `search_articles` | `query`, `feed_id?`, `limit?` | 同上 |
+| `get_article` | `id` | 本文を含む記事1件 |
+| `mark_read` | `ids[]` または `feed_id` + `before_timestamp` | 更新件数 |
+| `star_article` / `unstar_article` | `id` | 更新後の状態 |
+| `check_feed_health` | — | 取得状況（`ok` / `degraded` / `stale`）、無効化・失敗中のフィード |
+
+一覧系は本文を返さない。エージェントは「一覧で絞る → `get_article` で読む」という流れになる。未読が200件溜まった状態で本文込みを返すとコンテキストが破裂するため。
+
+一覧の件数は `Limit` が既定20・最大50にクランプする。上限に達した場合は打ち切った旨を返す。
+
+`check_feed_health` は受動監視の要である。個々のフィードの失敗だけでなく「全フィードの最終成功が6時間より古い」を見ることで、Cron ごと止まった場合も検知できる。自分から報告はできないが、聞かれたときには答えられる。
+
+### 一括既読の対象範囲
+
+フィード単位の一括を許可するが、全体一括は許可しない。フィード単位の場合 `before_timestamp` を必須とする。
+
+```sql
+UPDATE articles
+   SET read_at = ?
+ WHERE feed_id = ?
+   AND read_at IS NULL
+   AND starred_at IS NULL     -- スター済みはスキップ
+   AND fetched_at <= ?
+```
+
+- **基準列は `fetched_at`**。配信側が `pubDate` に未来日付を入れることがあり、`published_at` 基準では範囲が壊れる
+- `before_timestamp` はサーバー側で `min(渡された値, now())` にクランプする。LLM は `9999-12-31` のような値を渡してくる
+- エージェントが未読リストを提示した後・実行するまでの間に Cron が入れた記事を巻き込まない
+- スター済みをスキップするのは、一括既読で `read_at` が入るとスターを外しても未読に戻らなくなるため
+
+### 検索
+
+**「検索していない」と「検索したが0件」は区別して返す。** 空白のみのクエリは `SearchTerm` が検索とみなさないので、`searchArticles` は空の一覧ではなく「未検索」を返す。空配列に潰すとエージェントは「該当なし」と解釈して諦め、Web も案内文と0件表示を出し分けられない。MCP の `z.string().min(1)` は空白のみを通してしまうため、この区別は境界だけでは作れない。
+
+まず `LIKE` で実装する。`body_text` 列（タグを剥がしたもの）を対象にする。`body_html` に対して LIKE を掛けると `class` や `img` がヒットして全記事が返るため。
+
+**`body_text` は htmlparser2 に通して作る。** 正規表現で剥がすと2点破綻する。実体参照の対応表が有限になり `&hellip;` や `&eacute;` が生のまま残る（`doesn&rsquo;t` が保存され、`doesn't` で検索しても当たらない）。また `/<[^>]+>/` は属性値の中の `>` で切れ、属性の断片が本文に混入する。フィードの本文は CDATA 包みが大半で、CDATA 内の実体参照はパーサが触らないまま届くため、この処理は常時効いている。
+
+記事数が増えて体感が悪化したら FTS5 へ移行する。移行時の注意：
+
+- SQLite の組み込みトークナイザは3種とも CJK を正しく扱えない。`trigram` は標準搭載だが2文字語をインデックスできないため短い CJK クエリは LIKE にフォールバックする必要がある。あるいは `Intl.Segmenter`（V8 組み込み・Workers でそのまま使える）で格納側と検索側に同じ分割をかける
+- 仮想テーブルを含む DB は**エクスポートできない**。バックアップ手段が変わる
+- D1 はトランザクション未対応（2026年3月時点）のため、本文テーブルと FTS インデックスの整合性はアプリ側で担保する
+- FTS5 はハイフンを NOT 演算子として解釈する。`claude-code` のような技術用語で壊れるためクエリのサニタイズが必須
+
+---
+
+## Web UI
+
+人間向けの入口。Cloudflare Access を前段に置く。hono/jsx でサーバーレンダリングし、クライアント JS は既読／スターのトグルだけに留める。
+
+### 画面
+
+| パス | 内容 |
+|------|------|
+| `/` | 未読一覧。フィード絞り込み、検索フォーム、異常時の通知 |
+| `/search?q=` | タイトルと本文の検索結果 |
+| `/starred` | スターを付けた記事 |
+| `/articles/:id` | 本文。配信が要約のみなら元サイトへ案内する |
+| `/feeds` | フィード一覧、最終取得、状態（正常／失敗回数／停止と理由） |
+
+### 更新API（クライアントの fetch 用）
+
+| メソッド・パス | 内容 |
+|---|---|
+| `POST /api/articles/:id/read` | 既読にする |
+| `POST /api/articles/:id/star` | スターをトグルする |
+| `POST /api/feeds/:id/read-all?before=` | フィード単位の一括既読。`before` は必須 |
+
+### 設計上の決めごと
+
+- **Web フォントを読み込まない。** Worker が静的配信を持たない構成なので、依存とリクエストを増やさない。本文は system stack、メタ情報（時刻・フィード名・件数）は等幅で役割を分ける
+- **既読にすると行がその場で畳まれて消える。** 一覧が目に見えて減ることがこの道具の本質なので、動きはここに一点だけ置く。`prefers-reduced-motion` を尊重する
+- **スターを付けると未読一覧からも消える。** MCP 側と同じ「未読 = `read_at IS NULL AND starred_at IS NULL`」の定義に従う
+- **異常時の通知を未読一覧の先頭に出す。** 受動監視の弱点は「聞かないと気づかない」ことなので、閲覧のたびに目に入る場所へ置く
+- **本文は sanitize していない。** 単一ユーザーかつ購読先を自分で選んでいる前提。不特定のフィードを扱うようになったら入れること
+- ダークモードは `prefers-color-scheme` で切り替える
+
+---
+
+## 異常系・エラーハンドリング
+
+| ケース | 挙動 | 返し方 |
+|--------|------|--------|
+| 存在しない `article_id` / `feed_id` | 該当なしとして扱う | `isError` ＋見つからなかった ID を明示 |
+| `before_timestamp` が未来 | `now()` にクランプして続行 | 正常応答。クランプした事実を含める |
+| `before_timestamp` 欠落（`feed_id` 指定時） | 拒否 | JSON-RPC `-32602` |
+| `mark_read` の重複呼び出し | `read_at IS NULL` 条件で2回目は0件更新。冪等 | 正常応答（件数0） |
+| `ids[]` が大量 | D1 のバインド変数上限（**100**。SQLite の999ではない）に当たるためチャンク分割 | 正常応答（合計件数） |
+| 本文が空の記事を `get_article` | 生 URL を返して元サイトへ案内する | 正常応答 |
+| フィードが 404 / 410 | `consecutive_failures += 3`（恒久的とみなす） | — |
+| フィードがその他の HTTP エラー / タイムアウト / パース失敗 | `consecutive_failures += 1` | — |
+| `consecutive_failures >= 10` | `enabled = 0` に落とす | — |
+| 失敗中の再試行間隔 | `next_fetch_at = now + clamp(2^n × 30分, 45分, 24時間)`。`n` は累計の失敗重み | — |
+| 無効化されたフィードの復帰 | 7日ごとに1回だけ再試行。成功したらカウンタをリセットして `enabled = 1` | — |
+| Cron が CPU 超過で落ちた | `next_fetch_at` が未更新なので次のティックが拾う | — |
+| 一覧の返却が大量 | サーバー側上限でクランプ。本文は含めない | 正常応答＋打ち切った旨 |
+| Cron 中の部分失敗 | フィード単位で独立。1本の失敗が他をロールバックしない | — |
+
+### エラーの返し方の方針
+
+**失敗を3種類に分け、扱いを変える。**
+
+| 種類 | 例 | 表現 | 理由 |
+|------|----|------|------|
+| **業務上の結果** | 記事が無い / 未検索 / 時点を丸めた | ユースケースが**型で返す** | 入口が2つあるので、HTTP にも JSON-RPC にも寄せられない。TypeScript が分岐を強制する。付帯データ（更新件数と `clamped` など）を同時に返せる |
+| **呼び出し側の誤り** | ID が ULID でない | `InvalidValueError` を**投げる** | ID を取るユースケース全部の戻り値に「不正だった」を伝播させたくない。業務上の結果ではなく前提の違反なので、入口で一度だけ翻訳する |
+| **想定外の障害** | D1 の障害 / 保存データの破損 | **投げる**。握り潰さない | 隠すと原因が追えなくなる |
+
+「見つからない」はクエリの正常な結果であって例外ではない。一方「ID が ULID ですらない」は結果ではなく前提の違反である。この線引きが3分類の根拠になっている。
+
+**入口ごとの受け皿**
+
+| 入口 | 呼び出し側の誤り | 想定外 |
+|------|----------------|-------|
+| MCP | `guard()` が `isError: true` に翻訳。`kind` と違反理由を載せる | そのまま上へ（SDK が JSON-RPC エラーにする） |
+| Web | `onError` が 404。`/api/*` は HTML でなくテキスト | `onError` が 500。`console.error` に残す |
+| Cron | — | `console.error` に残して投げ直す。`next_fetch_at` が進まないので次のティックが拾う |
+
+引数の型・必須違反は入口の zod が見る（MCP は JSON-RPC `-32602`）。zod が見るのは型と必須まで、値の規則（ULID であること等）はドメインが持つ、という分担になっている。
+
+---
+
+## 権限・認証
+
+人間向けの入口とエージェント向けの入口で認証方式を分ける。
+
+- **Web UI**：Cloudflare Access（Zero Trust）を前段に置く
+- **`/mcp`**：Access 対象外にし、静的 Bearer トークンで保護
+
+### `/mcp` に Access を掛けない理由
+
+Claude はリモート MCP サーバーに、ユーザーの端末ではなく Anthropic のクラウド基盤から接続する（claude.ai / Desktop / Cowork / モバイル共通）。ブラウザセッションが存在しないため Access の対話ログインが完了できず、302 が返って接続に失敗する。Service Token 方式も、claude.ai のリクエストヘッダ認証がベータであり、受け付けるヘッダ名が標準的な認証系の固定セットであるため `CF-Access-*` が通る保証がない。加えて Access は Worker より手前で弾くので、`401` + `WWW-Authenticate: Bearer resource_metadata="..."` による準拠フローも塞がれ、将来 OAuth へ移る余地が消える。
+
+### 実装要件
+
+- トークンは Workers Secrets に置き、比較は timing-safe に行う
+- 未認証時は `401` を返す。`WWW-Authenticate` を付与し、将来の OAuth 移行の余地を残す
+- 単一ユーザー前提のため、ロール分岐・他者リソースアクセス制御は設けない。認可はトークンの有無のみで、権限昇格の経路は存在しない
+- Claude Code / Desktop の CLI は `--header` でトークンを渡せるため、claude.ai のヘッダ認証ベータの可否に依存しない接続経路が確保できる
+
+---
+
+## 未実装・未確認
+
+### 未実装
+
+- **購読の追加・削除。** Web UI にも MCP にも無い。当面は `wrangler d1 execute` で INSERT する。「購読管理は Web UI のみ」という方針自体は変えていない
+- **未読数の集計。** `list_feeds` も `/feeds` 画面もフィードごとの未読数を返していない。全体の未読数（`countUnread`）だけが Web のヘッダに出る
+- **FTS5 への移行。** 現状は `LIKE`
+
+### 未確認
+
+- **claude.ai のリクエストヘッダ認証ベータ**：利用可否。使えない場合は Claude Code 経由が主な接続手段になる
+- **`ETag` / `If-Modified-Since`**：フィードごとの対応状況。返さないフィードは毎回フルで取得することになる
+- **D1 batch の各文がクエリ数にカウントされるか**：1回の Worker 実行あたり無料プランは50クエリ。カウントされる場合、1回のインポート上限は約550行になる
+
+### 解決済み
+
+- ~~**MCP SDK**：`createMcpHandler` の API~~ → 確認済み。末尾に記載。`agents` ではなく `@modelcontextprotocol/server` の同名関数を使う
+- ~~**CPU time の実測**~~ → 実測済み。520KB・200件のフィードで、パース全走査 1.3ms、打ち切りが効く定常状態 0.01ms、初回取得（上限50件・本文処理込み）0.33ms。10ms 予算に対して余裕がある
+- ~~**`FETCH_INTERVAL_MIN` が未配線**~~ → `container.ts` で読んで取得ポリシーに渡すよう修正済み
+
+---
+
+## 確定した数値（Cloudflare 公式の制限より）
+
+| 項目 | 無料プラン |
+|------|-----------|
+| Cron Trigger あたりの CPU time | 10 ms |
+| サブリクエスト | 50 / リクエスト |
+| D1 バウンドパラメータ | **100 / クエリ**（記事9列なら11行/文） |
+| D1 データベースサイズ | 500 MB |
+| D1 クエリ数 | 50 / Worker 実行 |
+| D1 SQL 文の最大長 | 100 KB |
+| D1 への同時接続 | 6 / 実行 |
+| Time Travel | 7 日 |
+
+## MCP SDK の実 API
+
+```ts
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+
+function createServer(env: Env) {
+  const server = new McpServer({ name: "rss-reader", version: "0.1.0" });
+  server.registerTool(
+    "get_unread",
+    { description: "...", inputSchema: { feed_id: z.string().optional() } },
+    async ({ feed_id }) => ({ content: [{ type: "text", text: "..." }] }),
+  );
+  return server;
+}
+
+// createMcpHandler はサーバの「ファクトリ」を取る（インスタンスではない）
+const handler = createMcpHandler(() => createServer(env));
+return handler.fetch(request);
+```
+
+要点3つ。
+
+- **ファクトリを渡す。** インスタンスではない。リクエストごとに `env` を閉じ込めたサーバを作る
+- **戻り値は `.fetch(Request)` を持つオブジェクト**で、関数そのものではない。Web 標準の face なので `ExecutionContext` を渡す必要がなく、hono と workers-types の `ExecutionContext` 型のズレも問題にならない
+- **`agents` は使わない**（上記「構成」参照）
+
+`McpAgent` は非推奨かつ機能凍結、SSE も非推奨。新規はステートレスな Streamable HTTP ハンドラを使う。Hono に載せる場合は `/mcp` ルートで `c.req.raw` を渡し、Bearer 検証を前段に置く。
+
+Secrets（`MCP_TOKEN`）は `wrangler.jsonc` に現れないため、`wrangler types` が生成する `Env` に載らない。`src/env.d.ts` で宣言マージして補う。

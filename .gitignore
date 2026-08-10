@@ -1,0 +1,46 @@
+# 依存関係
+node_modules/
+
+# Cloudflare Workers / Wrangler
+.wrangler/
+# wrangler types で生成される。各自 `npm run cf-typegen` で再生成する
+worker-configuration.d.ts
+# ローカル開発用のシークレット（MCP_TOKEN など）
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+# 旧 wrangler が生成する dist
+dist/
+
+# 環境変数
+.env
+.env.*
+!.env.example
+
+# ログ
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# TypeScript
+*.tsbuildinfo
+
+# D1 のローカルエクスポートやダンプ
+*.sqlite
+*.sqlite3
+*.db
+
+# pnpm db:seed:local の生成物。seed/generate.ts から作られる
+seed/local.sql
+
+# エディタ / OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+
+# Claude Code のローカル設定（共有する設定はコミットする）
+.claude/settings.local.json
