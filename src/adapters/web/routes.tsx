@@ -10,6 +10,7 @@
 
 import { Hono } from "hono";
 import type { FC } from "hono/jsx";
+import { FAVICON_SVG } from "./favicon.ts";
 import { Layout } from "./layout.tsx";
 import * as reading from "../../app/reading.ts";
 import { addFeed } from "../../app/subscribing.ts";
@@ -160,6 +161,16 @@ const HealthNotice: FC<{ h: Health }> = ({ h }) => {
     </div>
   );
 };
+
+// ------------------------------------------------------------ ファビコン
+
+// 中身が変わるのは自分が図形をいじったときだけなので、長めに持たせる
+web.get("/favicon.svg", (c) =>
+  c.body(FAVICON_SVG, 200, {
+    "content-type": "image/svg+xml",
+    "cache-control": "public, max-age=86400",
+  }),
+);
 
 // ---------------------------------------------------------------- 未読
 
