@@ -208,6 +208,7 @@ export const Layout: FC<
       <meta charset="utf-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1" />
       <meta name="color-scheme" content="light dark" />
+      <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
       <title>{title}</title>
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
     </head>
