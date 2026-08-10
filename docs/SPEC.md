@@ -456,6 +456,26 @@ Claude はリモート MCP サーバーに、ユーザーの端末ではなく A
 
 ### 実装要件
 
+**`workers.dev` を閉じてカスタムドメインに固定する。** Access はカスタムドメインの手前に立つので、`workers.dev` のアドレスを開けたままにすると、そちらから Access を回避して全記事を読み書きできてしまう。URL は推測可能な形式なので、閉じるまでは公開されているのと変わらない。
+
+```jsonc
+"workers_dev": false,
+"routes": [{ "pattern": "rss.whyk.dev", "custom_domain": true }],
+```
+
+**`/mcp` を Access の対象から外す。** 入口をカスタムドメインに一本化した結果、`/mcp` もそのドメイン配下になる。ドメイン全体に Access を掛けると Claude が接続できない（上記の理由）。ダッシュボードで Access アプリのパスを絞るか、`rss.whyk.dev/mcp` に Bypass ポリシーを置く。より具体的なパスのアプリが優先される。
+
+この設定はリポジトリに残らないため、疎通で確かめる。
+
+```bash
+curl -sI https://rss.whyk.dev/           # → 302（Access のログインへ）
+curl -sI -X POST https://rss.whyk.dev/mcp # → 401 + WWW-Authenticate（Worker が返す）
+```
+
+`/mcp` が 302 なら Access に飲まれている。`/` が 200 なら Access が効いていない。401 に `WWW-Authenticate: Bearer` が付いていれば Worker まで届いた証拠で、Access が返す 401 にはこのヘッダが無い。
+
+**Worker 側で `Cf-Access-Jwt-Assertion` は検証しない。** 入口をカスタムドメインに固定した時点で経路は1本になるため、JWT 検証はダッシュボード設定の事故に対する保険にとどまる。単一ユーザーで設定を触るのも本人だけという前提では割に合わないと判断した。ドメインを増やす、あるいは他人に設定を任せる場合は入れ直すこと。
+
 - トークンは Workers Secrets に置き、比較は timing-safe に行う
 - 未認証時は `401` を返す。`WWW-Authenticate` を付与し、将来の OAuth 移行の余地を残す
 - 単一ユーザー前提のため、ロール分岐・他者リソースアクセス制御は設けない。認可はトークンの有無のみで、権限昇格の経路は存在しない

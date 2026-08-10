@@ -6,6 +6,8 @@
   // htmlparser2 が node: 系を参照する可能性があるため有効化。
   // 不要と分かったら外してよい（バンドルが小さくなる）
   "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "routes": [{ "pattern": "rss.whyk.dev", "custom_domain": true }],
 
   // CPU time をダッシュボードで見るために必須
   "observability": {
