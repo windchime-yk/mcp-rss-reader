@@ -7,34 +7,34 @@
   // 不要と分かったら外してよい（バンドルが小さくなる）
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
-  "routes": [{ "pattern": "rss.whyk.dev", "custom_domain": true }],
-
+  "routes": [
+    {
+      "pattern": "rss.whyk.dev",
+      "custom_domain": true,
+    },
+  ],
   // CPU time をダッシュボードで見るために必須
   "observability": {
     "enabled": true,
   },
-
   // 毎分1回。1起動あたり1フィードだけ処理する
   "triggers": {
     "crons": ["* * * * *"],
   },
-
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "mcp-rss-reader",
-      "database_id": "<wrangler d1 create で出た UUID を入れる>",
+      "database_id": "08e1f7a4-46db-40d3-9294-cd4072506db4",
       "migrations_dir": "migrations",
     },
   ],
-
   "vars": {
     // 取得間隔（分）。next_fetch_at の基準
     "FETCH_INTERVAL_MIN": "45",
     // 1回の Cron で処理するフィード数。CPU time 次第で調整
     "FEEDS_PER_TICK": "1",
   },
-
   // MCP_TOKEN は vars ではなく Secrets に置く:
   //   wrangler secret put MCP_TOKEN
 }
