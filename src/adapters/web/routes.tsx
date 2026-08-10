@@ -81,7 +81,13 @@ function timeLabel(at: Instant | null): string {
   return new Date(t).toISOString().slice(0, 10);
 }
 
-const Row: FC<{ a: ArticleSummary }> = ({ a }) => (
+/**
+ * 記事1行。
+ *
+ * showRead を false にすると既読ボタンを出さない。
+ * スター一覧は残しておくための場所なので、押し間違いで消えると困る。
+ */
+const Row: FC<{ a: ArticleSummary; showRead?: boolean }> = ({ a, showRead = true }) => (
   <li class="row">
     <div class="row-title">
       <a href={`/articles/${a.id.value}`}>{a.title}</a>
@@ -101,9 +107,11 @@ const Row: FC<{ a: ArticleSummary }> = ({ a }) => (
       >
         ★
       </button>
-      <button type="button" data-act="read" data-id={a.id.value} title="既読にする">
-        既読
-      </button>
+      {showRead && (
+        <button type="button" data-act="read" data-id={a.id.value} title="既読にする">
+          既読
+        </button>
+      )}
     </div>
   </li>
 );
@@ -259,7 +267,7 @@ web.get("/starred", async (c) => {
       ) : (
         <ul class="rows">
           {page.items.map((a) => (
-            <Row a={a} />
+            <Row a={a} showRead={false} />
           ))}
         </ul>
       )}

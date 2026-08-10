@@ -83,6 +83,43 @@ describe("業務上の結果は例外にならない", () => {
   });
 });
 
+/** 一覧の SELECT に記事1件を返す D1 */
+function envWithOneArticle(): Env {
+  const row = {
+    id: ArticleId.generate().value,
+    feed_id: "01KZJJ4F00FEED000000000001",
+    title: "テスト記事",
+    published_at: "2026-08-08T12:00:00.000Z",
+    fetched_at: "2026-08-08T12:00:00.000Z",
+    starred_at: "2026-08-08T12:00:00.000Z",
+    feed_title: "テストフィード",
+  };
+  const stmt = {
+    bind: () => stmt,
+    first: () => Promise.resolve({ n: 0 }),
+    all: () => Promise.resolve({ results: [row] }),
+    run: () => Promise.resolve({ meta: { changes: 0 } }),
+  };
+  const env = { DB: { prepare: () => stmt } };
+  // テスト用のスタブ
+  // oxlint-disable-next-line no-unsafe-type-assertion
+  return env as unknown as Env;
+}
+
+describe("既読ボタンの出し分け", () => {
+  it("スター一覧には出さない（押し間違いで消えると困る）", async () => {
+    const res = await web.request("/starred", {}, envWithOneArticle());
+    const html = await res.text();
+    expect(html).toContain("テスト記事");
+    expect(html).not.toContain('data-act="read"');
+  });
+
+  it("検索結果には出す", async () => {
+    const res = await web.request("/search?q=%E3%83%86%E3%82%B9%E3%83%88", {}, envWithOneArticle());
+    expect(await res.text()).toContain('data-act="read"');
+  });
+});
+
 /** feeds の INSERT と SELECT に応じる D1。呼ばれた SQL を記録する */
 function envForAdd(existing: boolean): { env: Env; sql: () => string[] } {
   const seen: string[] = [];
