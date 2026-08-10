@@ -27,6 +27,22 @@ const iso = (minutesAgo: number) => new Date(now.getTime() - minutesAgo * 60_000
 
 const q = (v: string | null) => (v === null ? "NULL" : `'${v.replaceAll("'", "''")}'`);
 
+/**
+ * ダミーの URL 接頭辞。消す対象の判定にも使う。
+ * 画面から追加した実フィードと混ざらないよう example.com に固定する。
+ */
+const DUMMY_PREFIX = "https://example.com/";
+
+/**
+ * ダミーの next_fetch_at。取得キューに永久に乗せない。
+ *
+ * example.com は RSS を返さないので、取得対象になると毎ティック
+ * httpError で失敗し、失敗回数を溜めたうえ FEEDS_PER_TICK=1 の
+ * 取得枠を実フィードから奪ってしまう。ダミーは画面の状態表示を
+ * 確認するためだけのものなので、取得はさせない。
+ */
+const NEVER_FETCH = "2099-01-01T00:00:00.000Z";
+
 interface FeedRow {
   id: string;
   url: string;
@@ -153,12 +169,14 @@ const lines = [
   "-- pnpm db:seed:local が生成したファイル。手で編集しない",
   "-- 生成元: seed/generate.ts",
   "",
-  "DELETE FROM articles;",
-  "DELETE FROM feeds;",
+  `-- 消すのは ${DUMMY_PREFIX} のダミーだけ。`,
+  "-- 全消しにすると、画面から追加した実フィードまで巻き込む",
+  `DELETE FROM articles WHERE feed_id IN (SELECT id FROM feeds WHERE url LIKE '${DUMMY_PREFIX}%');`,
+  `DELETE FROM feeds WHERE url LIKE '${DUMMY_PREFIX}%';`,
   "",
   ...feeds.map(
     (f) =>
-      `INSERT INTO feeds (id, url, title, etag, last_modified, enabled, consecutive_failures, last_success_at, last_error, disabled_at, next_fetch_at, created_at) VALUES (${q(f.id)}, ${q(f.url)}, ${q(f.title)}, NULL, NULL, ${f.enabled}, ${f.failures}, ${q(f.lastSuccessAt)}, ${q(f.lastError)}, ${q(f.disabledAt)}, ${q(iso(-45))}, ${q(iso(60 * 24))});`,
+      `INSERT INTO feeds (id, url, title, etag, last_modified, enabled, consecutive_failures, last_success_at, last_error, disabled_at, next_fetch_at, created_at) VALUES (${q(f.id)}, ${q(f.url)}, ${q(f.title)}, NULL, NULL, ${f.enabled}, ${f.failures}, ${q(f.lastSuccessAt)}, ${q(f.lastError)}, ${q(f.disabledAt)}, ${q(NEVER_FETCH)}, ${q(iso(60 * 24))});`,
   ),
   "",
   ...articles.map(
