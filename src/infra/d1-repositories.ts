@@ -13,7 +13,12 @@
 
 import { SQL_IS_UNREAD, type Article, type ArticleSummary } from "../domain/article.ts";
 import type { Feed, FeedStateChange } from "../domain/feed.ts";
-import type { ArticleRepository, FeedRepository, MarkReadByIdsResult } from "../domain/ports.ts";
+import type {
+  ArticleRepository,
+  CreateFeedResult,
+  FeedRepository,
+  MarkReadByIdsResult,
+} from "../domain/ports.ts";
 import { ArticleId } from "../domain/value-object/article-id.ts";
 import { DedupKey } from "../domain/value-object/dedup-key.ts";
 import { FeedId } from "../domain/value-object/feed-id.ts";
@@ -35,6 +40,28 @@ function chunk<T>(xs: readonly T[], size: number): T[][] {
 }
 
 const SUMMARY_COLUMNS = `a.id, a.feed_id, a.title, a.published_at, a.fetched_at, a.starred_at, f.title AS feed_title`;
+
+/**
+ * 一覧の並び順。
+ *
+ * `fetched_at` だけでは足りない。1回の取得で入った記事は**全部が同じ
+ * fetched_at** になるため、50件が同値になり順序が未定義になる。
+ * SQLite は同値の解決を実行計画に委ねるので、絞り込みの有無で
+ * 別の実行計画が選ばれると、同じ50件から違う20件が返る。
+ * 実際に「未読一覧は最新・フィード絞り込みは3月の記事」が起きた。
+ *
+ * そこで取得の束の中は配信日時で決着させる。`published_at` は ISO で
+ * 保存しているので文字列比較がそのまま時系列になる（生の RFC 822 だと
+ * 曜日名の辞書順になって機能しない）。
+ *
+ * 主キーを `fetched_at` のままにしているのは、配信側が未来日付を
+ * 入れることがあるため。`published_at` を主キーにすると、そういう記事が
+ * 一覧の先頭に居座る。束をまたぐ順序は取得順に任せる。
+ *
+ * 末尾の `a.id` は最後の保険。ULID は挿入順＝フィードの並び順（新しい順）
+ * なので昇順で新しい方が先に来る。これが無いと同値のときに再発する。
+ */
+const UNREAD_ORDER = `a.fetched_at DESC, COALESCE(a.published_at, '') DESC, a.id ASC`;
 
 interface SummaryRow {
   id: string;
@@ -106,7 +133,7 @@ export function createArticleRepository(db: D1Database): ArticleRepository {
         `SELECT ${SUMMARY_COLUMNS}
            FROM articles a JOIN feeds f ON f.id = a.feed_id
           WHERE ${where}
-          ORDER BY a.fetched_at DESC
+          ORDER BY ${UNREAD_ORDER}
           LIMIT ?`,
       );
       const bound = feedId ? stmt.bind(feedId.value, limit.value) : stmt.bind(limit.value);
@@ -125,7 +152,7 @@ export function createArticleRepository(db: D1Database): ArticleRepository {
         `SELECT ${SUMMARY_COLUMNS}
            FROM articles a JOIN feeds f ON f.id = a.feed_id
           WHERE ${where}
-          ORDER BY a.fetched_at DESC
+          ORDER BY ${UNREAD_ORDER}
           LIMIT ${feedId ? "?3" : "?2"}`,
       );
       const bound = feedId
@@ -141,7 +168,7 @@ export function createArticleRepository(db: D1Database): ArticleRepository {
           `SELECT ${SUMMARY_COLUMNS}
              FROM articles a JOIN feeds f ON f.id = a.feed_id
             WHERE a.starred_at IS NOT NULL
-            ORDER BY a.starred_at DESC
+            ORDER BY a.starred_at DESC, a.id ASC
             LIMIT ?`,
         )
         .bind(limit.value)
@@ -296,6 +323,49 @@ export function createFeedRepository(db: D1Database): FeedRepository {
       return (results ?? []).map(toFeed);
     },
 
+    async findByUrl(url) {
+      const r = await db
+        .prepare(`SELECT * FROM feeds WHERE url = ?`)
+        .bind(url.value)
+        .first<FeedRow>();
+      return r ? toFeed(r) : null;
+    },
+
+    /**
+     * INSERT OR IGNORE で入れて、書けたかどうかを changes で見る。
+     *
+     * 先に SELECT して存在確認する方法は、確認と INSERT の間に
+     * 別の実行が入ると UNIQUE 違反で落ちる。D1 にトランザクションは
+     * 無いので、UNIQUE 制約自体に判定させるほうが確実。
+     */
+    async create(feed): Promise<CreateFeedResult> {
+      const res = await db
+        .prepare(
+          `INSERT OR IGNORE INTO feeds
+             (id, url, title, enabled, consecutive_failures, next_fetch_at, created_at)
+           VALUES (?, ?, ?, 1, 0, ?, ?)`,
+        )
+        .bind(
+          feed.id.value,
+          feed.url.value,
+          feed.title,
+          feed.nextFetchAt.value,
+          feed.createdAt.value,
+        )
+        .run();
+
+      const row = await db
+        .prepare(`SELECT * FROM feeds WHERE url = ?`)
+        .bind(feed.url.value)
+        .first<FeedRow>();
+      if (!row) throw new Error("購読の登録直後に読み出せませんでした");
+
+      const stored = toFeed(row);
+      return (res.meta?.changes ?? 0) > 0
+        ? { created: true, feed: stored }
+        : { created: false, reason: "duplicate", existing: stored };
+    },
+
     async findById(id) {
       const r = await db
         .prepare(`SELECT * FROM feeds WHERE id = ?`)
@@ -327,7 +397,7 @@ export function createFeedRepository(db: D1Database): FeedRepository {
             a.title,
             a.bodyHtml,
             a.bodyText,
-            a.publishedAt,
+            a.publishedAt?.value ?? null,
             fetchedAt.value,
           );
         }

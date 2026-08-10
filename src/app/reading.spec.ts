@@ -111,6 +111,8 @@ function deps(
       findDue: unused,
       findAll: unused,
       findById: unused,
+      findByUrl: unused,
+      create: unused,
       saveFetchResult: unused,
       saveStateChange: unused,
       ...feeds,

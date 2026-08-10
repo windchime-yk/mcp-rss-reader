@@ -6,6 +6,7 @@
 
 import type { Deps } from "../app/reading.ts";
 import type { RefreshDeps } from "../app/refreshing.ts";
+import type { SubscribeDeps } from "../app/subscribing.ts";
 import { DEFAULT_POLICY, type FetchPolicy } from "../domain/feed.ts";
 import { createArticleRepository, createFeedRepository } from "./d1-repositories.ts";
 import { createFeedFetcher } from "./feed-fetcher.ts";
@@ -27,6 +28,13 @@ export function resolveFetchPolicy(intervalMinutes: string | undefined): FetchPo
 export function readingDeps(env: Env): Deps {
   return {
     articles: createArticleRepository(env.DB),
+    feeds: createFeedRepository(env.DB),
+    clock: systemClock,
+  };
+}
+
+export function subscribeDeps(env: Env): SubscribeDeps {
+  return {
     feeds: createFeedRepository(env.DB),
     clock: systemClock,
   };

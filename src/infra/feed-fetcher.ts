@@ -7,6 +7,7 @@
 
 import type { Feed } from "../domain/feed.ts";
 import type { FeedFetcher, FetchedFeed, NewArticle } from "../domain/ports.ts";
+import { Instant } from "../domain/value-object/instant.ts";
 import { decodeFeedBytes } from "../lib/decode-feed.ts";
 import { parseFeed } from "../lib/feed-parser.ts";
 import { stripTags } from "../lib/feed-utils.ts";
@@ -75,7 +76,9 @@ export function createFeedFetcher(): FeedFetcher {
           title: it.title,
           bodyHtml: it.bodyHtml,
           bodyText: it.bodyHtml === null ? null : stripTags(it.bodyHtml),
-          publishedAt: it.publishedAt,
+          // 配信側の生文字列（RFC 822 など）をここで ISO に寄せる。
+          // 生のまま保存すると SQL で並び替えられない
+          publishedAt: Instant.parseNullable(it.publishedAt),
         }));
         const t4 = performance.now();
 

@@ -12,12 +12,13 @@ import { Hono } from "hono";
 import type { FC } from "hono/jsx";
 import { Layout } from "./layout.tsx";
 import * as reading from "../../app/reading.ts";
+import { addFeed } from "../../app/subscribing.ts";
 import type { ArticleSummary } from "../../domain/article.ts";
 import type { Feed, Health } from "../../domain/feed.ts";
 import type { Instant } from "../../domain/value-object/instant.ts";
 import { Limit } from "../../domain/value-object/limit.ts";
 import { InvalidValueError } from "../../domain/value-object/value-object.ts";
-import { readingDeps } from "../../infra/container.ts";
+import { readingDeps, subscribeDeps } from "../../infra/container.ts";
 
 const web = new Hono<{ Bindings: Env }>();
 
@@ -124,6 +125,29 @@ function feedLabel(f: Feed): string {
   if (!f.enabled) return `停止（${f.lastError ?? "理由不明"}）`;
   return f.consecutiveFailures > 0 ? `失敗 ${f.consecutiveFailures}` : "正常";
 }
+
+/**
+ * 購読の追加フォーム。
+ *
+ * 追加してもその場では取得しない。次の Cron ティック（最大1分）で入る。
+ * 待たされる理由が分からないと壊れて見えるので、その旨を書いておく。
+ */
+const AddFeedForm: FC<{ notice?: string }> = ({ notice }) => (
+  <form class="add-feed" action="/feeds" method="post">
+    <input
+      type="url"
+      name="url"
+      required
+      placeholder="https://example.com/feed.xml"
+      aria-label="フィードの URL"
+    />
+    <input type="text" name="title" placeholder="表示名（任意）" aria-label="表示名" />
+    <button type="submit">追加</button>
+    {notice === "ok" && <p class="note">追加しました。最大1分で記事が入ります。</p>}
+    {notice === "duplicate" && <p class="note">そのフィードは既に購読しています。</p>}
+    {notice === "invalid" && <p class="note">URL の形式が正しくありません。</p>}
+  </form>
+);
 
 const HealthNotice: FC<{ h: Health }> = ({ h }) => {
   if (h.status === "ok") return null;
@@ -294,10 +318,11 @@ web.get("/feeds", async (c) => {
 
   return c.html(
     <Layout title="フィード" unread={total} view="feeds">
+      <AddFeedForm notice={c.req.query("added")} />
       {feeds.length === 0 ? (
         <div class="empty">
           <p>フィードがまだありません。</p>
-          <p>追加機能は未実装です。当面は wrangler から INSERT してください。</p>
+          <p>上の欄に RSS / Atom の URL を入れると購読が始まります。</p>
         </div>
       ) : (
         <table class="feeds">
@@ -323,6 +348,36 @@ web.get("/feeds", async (c) => {
       )}
     </Layout>,
   );
+});
+
+/**
+ * 購読の追加。
+ *
+ * フォーム送信なので、結果は文字列ではなくリダイレクトで返す。
+ * 再読み込みで二重送信になるのを避ける（POST/Redirect/GET）。
+ *
+ * URL の不正は FeedUrl が例外を投げるが、ここは利用者の入力ミスであって
+ * 404 ではないので、onError に流さずフォームへ差し戻す。
+ */
+web.post("/feeds", async (c) => {
+  const form = await c.req.formData();
+  // FormData.get は File も返しうる。ファイルが来たら空として扱う
+  const field = (name: string): string => {
+    const v = form.get(name);
+    return typeof v === "string" ? v : "";
+  };
+  const url = field("url");
+  const title = field("title");
+
+  let result;
+  try {
+    result = await addFeed(subscribeDeps(c.env), { url, title });
+  } catch (e) {
+    if (e instanceof InvalidValueError) return c.redirect("/feeds?added=invalid", 303);
+    throw e;
+  }
+
+  return c.redirect(result.created ? "/feeds?added=ok" : "/feeds?added=duplicate", 303);
 });
 
 // ---------------------------------------------------------------- 更新API

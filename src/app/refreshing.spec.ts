@@ -55,7 +55,7 @@ function newArticle(id: string): NewArticle {
     title: `記事${id}`,
     bodyHtml: null,
     bodyText: null,
-    publishedAt: null,
+    publishedAt: Instant.from(NOW),
   };
 }
 
@@ -123,6 +123,8 @@ function setup(
     },
     findAll: unused,
     findById: unused,
+    findByUrl: unused,
+    create: unused,
     saveFetchResult: (feedId, arts, change) => {
       saved.fetchResult.push({ feedId: feedId.value, articles: arts.length, change });
       return Promise.resolve({ statements: 1, rowsWritten: arts.length });

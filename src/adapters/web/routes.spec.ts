@@ -82,3 +82,77 @@ describe("業務上の結果は例外にならない", () => {
     expect(await res.text()).toContain("タイトルと本文から探します");
   });
 });
+
+/** feeds の INSERT と SELECT に応じる D1。呼ばれた SQL を記録する */
+function envForAdd(existing: boolean): { env: Env; sql: () => string[] } {
+  const seen: string[] = [];
+  const row = {
+    id: "01KZJJ4F00FEED000000000001",
+    url: "https://example.com/feed.xml",
+    title: null,
+    etag: null,
+    last_modified: null,
+    enabled: 1,
+    consecutive_failures: 0,
+    last_success_at: null,
+    last_error: null,
+    disabled_at: null,
+    next_fetch_at: "2026-08-08T12:00:00.000Z",
+  };
+  const stmt = {
+    bind: () => stmt,
+    first: () => Promise.resolve(row),
+    all: () => Promise.resolve({ results: [] }),
+    run: () => Promise.resolve({ meta: { changes: existing ? 0 : 1 } }),
+  };
+  const env = {
+    DB: {
+      prepare: (s: string) => {
+        seen.push(s);
+        return stmt;
+      },
+    },
+  };
+  // テスト用のスタブ
+  // oxlint-disable-next-line no-unsafe-type-assertion
+  return { env: env as unknown as Env, sql: () => seen };
+}
+
+const post = (body: Record<string, string>, env: Env) =>
+  web.request("/feeds", { method: "POST", body: new URLSearchParams(body) }, env);
+
+describe("購読の追加", () => {
+  it("追加できたら一覧へ戻す（再読み込みで二重送信しない）", async () => {
+    const { env } = envForAdd(false);
+    const res = await post({ url: "https://example.com/feed.xml" }, env);
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/feeds?added=ok");
+  });
+
+  it("既に購読していたらその旨を伝える", async () => {
+    const { env } = envForAdd(true);
+    const res = await post({ url: "https://example.com/feed.xml" }, env);
+    expect(res.headers.get("location")).toBe("/feeds?added=duplicate");
+  });
+
+  it("不正な URL はフォームへ差し戻す（404 にしない）", async () => {
+    // 利用者の入力ミスであって「見つからない」ではない
+    const { env, sql } = envForAdd(false);
+    const res = await post({ url: "not-a-url" }, env);
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/feeds?added=invalid");
+    expect(sql()).toHaveLength(0); // DB まで行かない
+  });
+
+  it("http(s) 以外のスキームも差し戻す", async () => {
+    const { env } = envForAdd(false);
+    const res = await post({ url: "javascript:alert(1)" }, env);
+    expect(res.headers.get("location")).toBe("/feeds?added=invalid");
+  });
+
+  it("表示名は任意", async () => {
+    const { env } = envForAdd(false);
+    const res = await post({ url: "https://example.com/feed.xml", title: "" }, env);
+    expect(res.headers.get("location")).toBe("/feeds?added=ok");
+  });
+});

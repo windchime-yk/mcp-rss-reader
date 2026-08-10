@@ -13,6 +13,7 @@ import type { Feed, FeedStateChange } from "./feed.ts";
 import type { ArticleId } from "./value-object/article-id.ts";
 import type { DedupKey } from "./value-object/dedup-key.ts";
 import type { FeedId } from "./value-object/feed-id.ts";
+import type { FeedUrl } from "./value-object/feed-url.ts";
 import type { Instant } from "./value-object/instant.ts";
 import type { Limit } from "./value-object/limit.ts";
 import type { SearchTerm } from "./value-object/search-term.ts";
@@ -29,7 +30,24 @@ export interface NewArticle {
   readonly title: string;
   readonly bodyHtml: string | null;
   readonly bodyText: string | null;
-  readonly publishedAt: string | null;
+  /**
+   * 配信日時。**Instant なので ISO に正規化済み**。
+   *
+   * 生の文字列（RSS の pubDate は RFC 822）のまま保存すると、
+   * SQL で日付として比較できず並び替えのキーに使えない。
+   * 読めなければ null。
+   */
+  readonly publishedAt: Instant | null;
+}
+
+/** 新規購読の投入内容。id はドメインが採番済み。 */
+export interface NewFeed {
+  readonly id: FeedId;
+  readonly url: FeedUrl;
+  readonly title: string | null;
+  /** 追加直後に取得対象にするため、現在時刻を入れる */
+  readonly nextFetchAt: Instant;
+  readonly createdAt: Instant;
 }
 
 export interface MarkReadByIdsResult {
@@ -53,10 +71,23 @@ export interface ArticleRepository {
   recentDedupKeys(feedId: FeedId, limit: number): Promise<Set<string>>;
 }
 
+/** 購読の登録結果。URL の重複は業務上の結果なので例外にしない。 */
+export type CreateFeedResult =
+  | { created: true; feed: Feed }
+  | { created: false; reason: "duplicate"; existing: Feed };
+
 export interface FeedRepository {
   findDue(now: Instant, limit: number): Promise<Feed[]>;
   findAll(): Promise<Feed[]>;
   findById(id: FeedId): Promise<Feed | null>;
+  findByUrl(url: FeedUrl): Promise<Feed | null>;
+  /**
+   * 購読を登録する。
+   *
+   * URL は UNIQUE。既にあれば作らずに既存を返す。
+   * 「もう購読している」は利用者に伝えるべき結果であって障害ではない。
+   */
+  create(feed: NewFeed): Promise<CreateFeedResult>;
   /** 記事の投入とフィード状態の更新を1単位で行う */
   saveFetchResult(
     feedId: FeedId,

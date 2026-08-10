@@ -67,6 +67,26 @@ form.search button {
   border: 1px solid var(--rule); border-radius: 6px;
 }
 
+/* 購読の追加。URL を主役にし、表示名は補助に見せる */
+form.add-feed {
+  display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 20px;
+}
+form.add-feed input {
+  padding: 8px 10px; font: inherit;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--rule); border-radius: 6px;
+}
+form.add-feed input[name="url"] { flex: 1 1 320px; }
+form.add-feed input[name="title"] { flex: 0 1 180px; }
+form.add-feed button {
+  padding: 8px 14px; font: inherit; cursor: pointer;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--rule); border-radius: 6px;
+}
+form.add-feed .note {
+  flex-basis: 100%; margin: 0; font-size: 13px; color: var(--muted);
+}
+
 .rows { list-style: none; margin: 0; padding: 0; }
 .row {
   display: grid; grid-template-columns: 1fr auto; gap: 4px 12px;
