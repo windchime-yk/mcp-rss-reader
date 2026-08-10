@@ -73,8 +73,11 @@ function updated(articles: NewArticle[]): FetchedFeed {
       skipped: 0,
       stoppedEarly: false,
       isAtom: false,
+      fetchMs: 12.5,
       decodeMs: 0.1,
       parseMs: 0.2,
+      stripMs: 0.3,
+      cpuMs: 0.6,
     },
   };
 }
@@ -282,4 +285,29 @@ function policyWithInterval(intervalMinutes: number) {
     disabledRetryDays: 7,
     maxBackoffMinutes: 24 * 60,
   };
+}
+
+describe("計測の分離", () => {
+  // 受信待ちと CPU を混ぜると「予算内か」を判断できなくなる。
+  // 327KB のフィードで fetchMs が 492ms になった実例がある
+  it("fetchMs は cpuMs に含めない", () => {
+    const d = updated([]).kind === "updated" ? diagnosticsOf(updated([])) : null;
+    expect(d).not.toBeNull();
+    expect(d?.cpuMs).toBeLessThan(d!.fetchMs);
+  });
+
+  it("cpuMs は decode + parse + strip の合計", () => {
+    const d = diagnosticsOf(updated([]));
+    expect(d?.cpuMs).toBeCloseTo((d?.decodeMs ?? 0) + (d?.parseMs ?? 0) + (d?.stripMs ?? 0), 5);
+  });
+
+  it("報告にはそのまま載る", async () => {
+    const { deps } = setup(updated([newArticle("g1")]));
+    const [r] = await refreshDueFeeds(deps, 1);
+    expect(r?.diagnostics).toMatchObject({ fetchMs: 12.5, cpuMs: 0.6, stripMs: 0.3 });
+  });
+});
+
+function diagnosticsOf(f: FetchedFeed) {
+  return f.kind === "updated" ? f.diagnostics : null;
 }

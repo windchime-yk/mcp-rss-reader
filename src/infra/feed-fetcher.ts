@@ -7,7 +7,7 @@
 
 import type { Feed } from "../domain/feed.ts";
 import type { FeedFetcher, FetchedFeed, NewArticle } from "../domain/ports.ts";
-import { decodeFeedResponse } from "../lib/decode-feed.ts";
+import { decodeFeedBytes } from "../lib/decode-feed.ts";
 import { parseFeed } from "../lib/feed-parser.ts";
 import { stripTags } from "../lib/feed-utils.ts";
 
@@ -27,6 +27,9 @@ const USER_AGENT = "mcp-rss-reader/0.1";
  * 取り込み済み位置を feeds に持たせる必要がある。
  */
 const MAX_NEW_ITEMS_PER_TICK = 50;
+
+/** 計測値は小数2桁で十分。ログが読みにくくなるのを避ける */
+const ms = (from: number, to: number) => Number((to - from).toFixed(2));
 
 export function createFeedFetcher(): FeedFetcher {
   return {
@@ -50,14 +53,21 @@ export function createFeedFetcher(): FeedFetcher {
       if (!res.ok) return { kind: "httpError", status: res.status };
 
       try {
+        // 本文の受信待ちは CPU time に含まれない。デコードと混ぜると
+        // 「CPU が予算内か」を数字で判断できなくなるので、ここで区切る
         const t0 = performance.now();
-        const decoded = await decodeFeedResponse(res);
+        const buffer = await res.arrayBuffer();
         const t1 = performance.now();
+
+        const decoded = decodeFeedBytes(buffer, res.headers.get("content-type"));
+        const t2 = performance.now();
+
         const parsed = parseFeed(decoded.text, knownKeys, {
           maxItems: MAX_NEW_ITEMS_PER_TICK,
         });
-        const t2 = performance.now();
+        const t3 = performance.now();
 
+        // stripTags はここで走る。件数ぶん効くので計測から外さない
         const articles: NewArticle[] = parsed.items.map((it) => ({
           feedId: feed.id,
           dedupKey: it.dedupKey,
@@ -67,6 +77,7 @@ export function createFeedFetcher(): FeedFetcher {
           bodyText: it.bodyHtml === null ? null : stripTags(it.bodyHtml),
           publishedAt: it.publishedAt,
         }));
+        const t4 = performance.now();
 
         return {
           kind: "updated",
@@ -81,8 +92,11 @@ export function createFeedFetcher(): FeedFetcher {
             skipped: parsed.skipped,
             stoppedEarly: parsed.stoppedEarly,
             isAtom: parsed.isAtom,
-            decodeMs: Number((t1 - t0).toFixed(2)),
-            parseMs: Number((t2 - t1).toFixed(2)),
+            fetchMs: ms(t0, t1),
+            decodeMs: ms(t1, t2),
+            parseMs: ms(t2, t3),
+            stripMs: ms(t3, t4),
+            cpuMs: ms(t1, t4),
           },
         };
       } catch (e) {

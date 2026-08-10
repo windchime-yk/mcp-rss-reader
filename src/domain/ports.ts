@@ -75,7 +75,14 @@ export type FetchedFeed =
       etag: string | null;
       lastModified: string | null;
       articles: NewArticle[];
-      /** 計測とログ用 */
+      /**
+       * 計測とログ用。
+       *
+       * CPU time が予算（無料プランの Cron で 10ms）に収まっているかを
+       * 見るのが目的なので、**待ち時間と CPU を混ぜない**。
+       * fetchMs は本文の受信待ちで CPU time には含まれない。
+       * cpuMs（= decode + parse + strip）が予算と比べるべき数値。
+       */
       diagnostics: {
         bytes: number;
         encoding: string;
@@ -84,8 +91,16 @@ export type FetchedFeed =
         skipped: number;
         stoppedEarly: boolean;
         isAtom: boolean;
+        /** 本文の受信待ち。CPU time には含まれない */
+        fetchMs: number;
+        /** 文字コード判定とデコード */
         decodeMs: number;
+        /** XML の走査 */
         parseMs: number;
+        /** 本文からタグを剥がして body_text を作る */
+        stripMs: number;
+        /** 上3つの合計。予算と比べるのはこれ */
+        cpuMs: number;
       };
     }
   | { kind: "notModified" }

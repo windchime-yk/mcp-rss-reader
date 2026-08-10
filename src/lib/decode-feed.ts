@@ -106,9 +106,3 @@ function decodeWith(
     return { text: dec.decode(buffer), encoding: "utf-8", source, fellBack: true };
   }
 }
-
-/** fetch のレスポンスをそのまま渡す用のラッパ。 */
-export async function decodeFeedResponse(res: Response): Promise<DecodeResult> {
-  const buf = await res.arrayBuffer();
-  return decodeFeedBytes(buf, res.headers.get("content-type"));
-}
