@@ -35,9 +35,12 @@ npm install
 npx wrangler d1 create mcp-rss-reader   # UUID を wrangler.jsonc に入れる
 npm run cf-typegen
 npm run db:migrate:local
-npx wrangler secret put MCP_TOKEN
 npm run dev
 ```
+
+Secrets の設定は無い。`/mcp` の認証は Cloudflare Access の Service Token +
+Service Auth ポリシーが持つので、Worker 側にトークンを置かない。
+Access の設定手順と疎通の確認方法は `docs/SPEC.md` の「権限・認証」にある。
 
 ## テスト
 
