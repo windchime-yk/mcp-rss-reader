@@ -473,7 +473,7 @@ MCP ツールには含めない。エージェントに購読先を増やさせ�
 
 1. Zero Trust ダッシュボードで Service Token を作る（Client ID / Client Secret が出る。Secret は再表示されない）
 2. `rss.whyk.dev/mcp` の Access アプリに、その Service Token に一致する **Service Auth** ポリシーを追加する
-3. Additional settings で **401 を返す**設定を有効にする（既定の 302 だと非ブラウザクライアントが飲まれる）
+3. Additional settings で **401 を返す**設定を有効にする（既定の 302 だと非ブラウザクライアントが飲まれる）。なお実測では未認証時に 403 が返っており、この設定は効いていないように見える。**302 でなければ実害は無い**ので追っていない
 
 **`/mcp` を Bypass にしてはいけない。** 旧構成の名残で Bypass ポリシーが残っていると、Worker 側に認証が無くなった今、全記事が誰でも読み書きできる状態になる。コード変更より先にこの入れ替えを済ませること。
 
@@ -481,7 +481,7 @@ MCP ツールには含めない。エージェントに購読先を増やさせ�
 
 ```bash
 curl -sI https://rss.whyk.dev/            # → 302（Access のログインへ）
-curl -sI -X POST https://rss.whyk.dev/mcp # → 401（Service Auth。トークン未提示）
+curl -sI -X POST https://rss.whyk.dev/mcp # → 403（Access が拒否。トークン未提示）
 
 # トークンを付けると通る
 curl -sI -X POST https://rss.whyk.dev/mcp \
@@ -489,7 +489,11 @@ curl -sI -X POST https://rss.whyk.dev/mcp \
   -H "CF-Access-Client-Secret: <client-secret>"
 ```
 
-`/` が 200 なら Access が効いていない。**`/mcp` がトークン無しで 200 を返したら Bypass が残っている**（最も危険な誤設定なので最優先で見る）。302 なら 401 設定が入っていない。
+`/` が 200 なら Access が効いていない。**`/mcp` がトークン無しで 200 を返したら Bypass が残っている**（最も危険な誤設定なので最優先で見る）。302 が返る場合は対話ログインのアプリに飲まれているので、`/mcp` が独立したアプリになっているか確認する。
+
+見分け方として、Access が返す応答には `cf-access-domain` / `cf-access-aud` ヘッダが付き、Worker まで届いていないことが分かる。逆に Worker が返した応答にはこれらが付かない。
+
+通過したリクエストには `Cf-Access-Jwt-Assertion` が乗る。Service Token 経由なら `sub` が空で `common_name` が `<token-id>.access` になっており、対話ログイン（`email` が入る）と区別できる。
 
 **Worker 側で `Cf-Access-Jwt-Assertion` は検証しない。** 入口をカスタムドメインに固定した時点で経路は1本になるため、JWT 検証はダッシュボード設定の事故に対する保険にとどまる。単一ユーザーで設定を触るのも本人だけという前提では割に合わないと判断した。
 
