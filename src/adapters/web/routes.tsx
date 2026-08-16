@@ -4,8 +4,9 @@
  * ハンドラは app/reading.ts を呼ぶだけの薄い層に留める。
  * 業務ルールはドメインとユースケースが持つので、ここには書かない。
  *
- * この配下は Cloudflare Access を前段に置く前提。
- * /mcp は Access の対象外にすること（対象に含めると Claude から繋がらない）。
+ * この配下は Cloudflare Access の対話ログインを前段に置く前提。
+ * /mcp は別アプリに分け、Service Auth ポリシーで守る
+ * （対話ログインを掛けると mcp-remote が繋がらない）。
  */
 
 import { Hono } from "hono";

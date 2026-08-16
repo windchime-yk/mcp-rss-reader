@@ -13,11 +13,9 @@ Phase 2 以降を作り込む前に必ず通すこと。
 - [ ] `npx wrangler d1 create mcp-rss-reader` を実行し、出力された UUID を
       `wrangler.jsonc` の `database_id` に入れる
 - [ ] `npm run cf-typegen` で `worker-configuration.d.ts` を生成する
-      （`Env` 型がこれで埋まる。`MCP_TOKEN` / `FETCH_INTERVAL_MIN` /
-      `FEEDS_PER_TICK` / `DB` が含まれることを確認）
+      （`Env` 型がこれで埋まる。`FETCH_INTERVAL_MIN` / `FEEDS_PER_TICK` /
+      `DB` が含まれることを確認。secret は使っていないので他に足すものは無い）
 - [ ] `npm run db:migrate:local` でローカルにスキーマを適用
-- [ ] `npx wrangler secret put MCP_TOKEN` でトークンを設定
-      （生成例: `openssl rand -base64 32`）
 - [ ] `npm run typecheck` を通す
 - [ ] `node --experimental-strip-types test-domain.ts` が通る
       （ドメイン層は依存が無いので install 前でも走る）
@@ -67,14 +65,30 @@ MCP ツールと Web UI の主要画面は骨組みに含まれている。
 
 ### MCP クライアントから繋ぐ
 
-- [ ] Claude Code から接続して全ツールを一通り叩く
+- [ ] Claude Desktop のローカル MCP サーバー設定に `mcp-remote` で登録し、
+      全ツールを一通り叩く
+      ```jsonc
+      {
+        "mcpServers": {
+          "rss": {
+            "command": "npx",
+            "args": [
+              "-y", "mcp-remote", "https://rss.whyk.dev/mcp",
+              "--header", "CF-Access-Client-Id: <client-id>",
+              "--header", "CF-Access-Client-Secret: <client-secret>"
+            ]
+          }
+        }
+      }
       ```
-      claude mcp add --transport http rss https://<worker>/mcp \
-        --header "Authorization: Bearer <token>"
+- [ ] Claude Code からも同じヘッダで接続できるか確認する
       ```
-- [ ] claude.ai のカスタムコネクタで繋がるか確認する
-      （リクエストヘッダ認証がベータのため、自分のアカウントで
-      使えるかどうかから確認が要る。使えなければ Claude Code 経由が主になる）
+      claude mcp add --transport http rss https://rss.whyk.dev/mcp \
+        --header "CF-Access-Client-Id: <client-id>" \
+        --header "CF-Access-Client-Secret: <client-secret>"
+      ```
+      （claude.ai のカスタムコネクタ UI はカスタムヘッダに未対応なので、
+      web / モバイルから直接繋ぐ経路は現状無い）
 - [ ] `mark_read` に `feed_id` だけ渡して、`before_timestamp` 必須のエラーが返るか
 - [ ] `before_timestamp` に `9999-12-31T00:00:00Z` を渡してクランプされるか
 - [ ] スター済みの記事が一括既読で残るか
@@ -101,9 +115,24 @@ MCP ツールと Web UI の主要画面は骨組みに含まれている。
 
 ### 認証
 
-- [ ] Cloudflare Access を Web UI のパスにのみ適用する
-      **`/mcp` は Access の対象外にすること**（対象に含めると Claude から繋がらない）
-- [ ] 未認証で `/mcp` を叩き、401 と `WWW-Authenticate` が返るか
+**コードより先にダッシュボード設定を済ませること。** Worker 側の認証は
+撤去済みなので、`/mcp` に Bypass が残ったままデプロイすると全記事が公開される。
+
+- [ ] Zero Trust で Service Token を作る（Client Secret は再表示されない）
+- [ ] Web UI のパスに対話ログインの Access を適用する
+- [ ] `rss.whyk.dev/mcp` を独立した Access アプリにし、
+      **Service Auth ポリシー**を載せる（旧構成の Bypass ポリシーは消すこと）
+- [ ] Additional settings で「トークン無しに 401 を返す」を有効にする
+      （既定の 302 だと `mcp-remote` が飲まれる。実測では 403 が返り
+      この設定は効いていないように見えるが、302 でなければ実害は無い）
+- [x] トークン無しで `/mcp` を叩き、**Access が弾くか**（実測 403）
+      200 なら Bypass が残っている。302 なら対話ログインのアプリに
+      飲まれているので、`/mcp` が独立アプリか確認する
+- [x] トークンありで `/mcp` が Worker まで届くか
+      （Bearer 撤去前の確認。`www-authenticate: Bearer realm="mcp-rss-reader"`
+      が返れば Access を通過して Worker が弾いた証拠。この段階での 401 は正常）
+- [ ] Bearer 撤去をデプロイした後、トークンありで `/mcp` が 200 になるか
+- [ ] `/` がトークン無しで 302 になるか（200 なら Access が効いていない）
 
 ## Phase 3 — 必要になったら
 
@@ -142,7 +171,8 @@ MCP ツールと Web UI の主要画面は骨組みに含まれている。
 - **一覧系ツールは本文を返さない**
 - **フィード単位の一括既読は `before_timestamp` 必須**、全体一括は無し
 - **スター済みは未読一覧・未読数から除外**し、一括既読でもスキップする
-- **`/mcp` に Cloudflare Access を掛けない**
+- **`/mcp` は Cloudflare Access の Service Auth で守る**。対話ログインの
+  Access を掛けると `mcp-remote` が繋がらない。Bypass にすると無防備になる
 - **規則は `src/domain/` に置く**。MCP ツールと Web ハンドラは薄いアダプタに留める。
   上限クランプ・`before_timestamp` の丸め・スター除外を入口ごとに実装しない
 - **`src/domain/` は外部ライブラリに依存させない**。zod は境界に置く。
