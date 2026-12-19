@@ -22,17 +22,15 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-
-      # pnpm のバージョンは package.json の packageManager から読む
-      - uses: pnpm/action-setup@v6
-
-      # Node.js のバージョンは package.json の volta.node から読む
-      - uses: actions/setup-node@v7
         with:
-          node-version-file: package.json
-          cache: pnpm
+          persist-credentials: false
 
-      - run: pnpm install --frozen-lockfile
+      # package.json の packageManager と .node-version を読んで pnpm と Node.js を入れ、
+      # pnpm install --frozen-lockfile まで行う（actions/setup-node は使わない）
+      - uses: pnpm/setup@v3
+        with:
+          cache: true
+          require-lockfile: true
 
       # フォーマット・リントと型チェック（cf workers types で型を生成してから
       # oxlint --type-aware --type-check）・テスト
