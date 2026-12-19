@@ -452,13 +452,21 @@ MCP ツールには含めない。エージェントに購読先を増やさせ�
 
 ### マネージド OAuth を選んだ理由
 
-claude.ai のカスタムコネクタは、未認証の `/mcp` が返す `401` + `WWW-Authenticate` を起点に、メタデータ（RFC 9728 / RFC 8414）→ 動的クライアント登録 → ブラウザでのログイン → トークン発行の順に辿る。以前の `/mcp` は静的 Bearer トークンだけで守っていたため、これらが無く `/authorize` が 404 になって連携できなかった（Issue #5）。
+claude.ai のカスタムコネクタは、未認証の `/mcp` が返す `401` + `WWW-Authenticate` を起点に、メタデータ（RFC 9728 / RFC 8414）→ 動的クライアント登録 → ブラウザでのログイン → トークン発行の順に辿る。どれかが欠けると連携できない（Issue #5: `/authorize` が 404 だった）。
+
+経緯:
+
+1. 当初は `/mcp` を Access の対象外（Bypass）にし、Worker 内の静的 Bearer トークン（`MCP_TOKEN`）で守っていた
+2. 次に `/mcp` を独立した Access アプリにし、**Service Token + Service Auth ポリシー**で守った（#3）。Claude Desktop のローカル MCP 設定から `mcp-remote` に `--header` で `CF-Access-Client-Id` / `CF-Access-Client-Secret` を渡して繋ぐ。ただし claude.ai のカスタムコネクタはカスタムヘッダに対応しておらず、web / モバイルから直接繋ぐ経路が無かった
+3. claude.ai から繋ぐため、Access の**マネージド OAuth**に一本化した（Issue #5）。Service Auth のアプリは削除し、Claude Desktop も `mcp-remote` のヘッダを外して OAuth で繋ぐ
 
 Worker 側で OAuth サーバーを持つ案（`@cloudflare/workers-oauth-provider` + KV + 自前の同意画面。Issue #4）も実装したが、次の理由で見送り、マネージド OAuth にした。
 
 - エンドポイント・トークンの保存・同意画面を Access が持つので、Worker は JWT を検証するだけで済む。KV も不要
 - Web UI と同じ Access ポリシーで判定される。認証の入口が1つにまとまり、Access の除外パスを管理しなくてよい
 - Zero Trust の Free プラン（50ユーザーまで無料）で使える。2026-12 時点のドキュメントにプラン制限の記載は無い
+
+**注意: claude.ai の web / モバイルとマネージド OAuth の組み合わせで接続に失敗する報告がある**（#3 の調査時点）。疎通が取れなかった場合、`/mcp` に繋がる経路が無くなる。その場合は #3 の Service Auth 構成（Claude Desktop + `mcp-remote` + サービストークン）に戻すのが最短。Worker の JWT 検証はサービストークンの JWT（`email` が無く `common_name` が入る）を通さないので、戻すときはそこも直す。
 
 Access はクライアントの不透明なトークンを本人の情報に解決し、ブラウザでログインしたときと同じ `Cf-Access-Jwt-Assertion` を付けて Worker に転送する。
 
@@ -478,7 +486,9 @@ curl -sI https://rss.whyk.dev/            # → 302（ブラウザ向け。Acces
 curl -sI -X POST https://rss.whyk.dev/mcp # → 401 + WWW-Authenticate（Access が返す。OAuth のディスカバリ先を指す）
 ```
 
-`/mcp` が 200 なら Access が効いていない。
+`/mcp` が 200 なら Access が効いていない（Worker が JWT を検証するので実際には 403 になるが、Access を見直すこと）。302 なら Managed OAuth が効いていない。
+
+見分け方として、Access が返す応答には `cf-access-domain` / `cf-access-aud` ヘッダが付き、Worker まで届いていないことが分かる。Worker が返した応答にはこれらが付かない。
 
 ### 実装要件
 

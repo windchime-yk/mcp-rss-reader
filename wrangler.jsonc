@@ -40,4 +40,7 @@
     // 1回の Cron で処理するフィード数。CPU time 次第で調整
     "FEEDS_PER_TICK": "1",
   },
+  // Secrets は無い。/mcp の認可は Cloudflare Access のマネージド OAuth が持つので、
+  // Worker 側にトークンを置かない。Access の設定はダッシュボード側にあり、
+  // このリポジトリには残らない（docs/SPEC.md の「権限・認証」を見ること）
 }

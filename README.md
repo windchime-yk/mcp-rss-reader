@@ -38,11 +38,15 @@ npm run db:migrate:local
 npm run dev
 ```
 
+Secrets の設定は無い。`/mcp` の認可は Cloudflare Access のマネージド OAuth が持つので、Worker 側にトークンを置かない。
+
 ## claude.ai から繋ぐ（Access のマネージド OAuth）
 
 1. `wrangler.jsonc` の `ACCESS_TEAM_DOMAIN`（`xxx.cloudflareaccess.com`）と `ACCESS_AUD`（`rss.whyk.dev` の Access アプリの AUD タグ）を埋めてデプロイする
 2. `rss.whyk.dev` の Access アプリで Managed OAuth を有効にし、Allowed redirect URIs に `https://claude.ai/api/mcp/auth_callback` を入れる。`/mcp` 用の別アプリは置かない
 3. claude.ai のコネクタ設定に `https://rss.whyk.dev/mcp` を追加し、「連携させる」を押す → Access でログイン
+
+Claude Desktop（`mcp-remote`）や Claude Code からも、ヘッダ無しで `https://rss.whyk.dev/mcp` を指定すれば同じ流れでログインできる（Access アプリの Allow localhost clients を有効にしておく）。
 
 詳細は `docs/SPEC.md` の「権限・認証」。
 
