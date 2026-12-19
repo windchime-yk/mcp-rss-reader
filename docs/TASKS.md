@@ -9,10 +9,10 @@ Phase 2 以降を作り込む前に必ず通すこと。
 
 ## Phase 0 — セットアップ
 
-- [ ] `npm install`
-- [ ] `npx wrangler d1 create mcp-rss-reader` を実行し、出力された UUID を
-      `wrangler.jsonc` の `database_id` に入れる
-- [ ] `npm run cf-typegen` で `worker-configuration.d.ts` を生成する
+- [ ] `pnpm install`、`cf auth login`
+- [ ] `cf d1 create --name mcp-rss-reader` を実行し、出力された ID を
+      `cloudflare.config.ts` と `package.json` の `db:*` scripts に入れる
+- [ ] `pnpm cf-typegen` で `.cloudflare/types/index.d.ts` を生成する
       （`Env` 型がこれで埋まる。`ACCESS_TEAM_DOMAIN` / `ACCESS_AUD` /
       `FETCH_INTERVAL_MIN` / `FEEDS_PER_TICK` / `DB` が含まれることを確認）
 - [ ] `npm run db:migrate:local` でローカルにスキーマを適用
@@ -20,7 +20,7 @@ Phase 2 以降を作り込む前に必ず通すこと。
 - [ ] `node --experimental-strip-types test-domain.ts` が通る
       （ドメイン層は依存が無いので install 前でも走る）
 - [ ] `htmlparser2` が `nodejs_compat` 無しで動くか確認する。
-      動くなら `wrangler.jsonc` の `compatibility_flags` を外す（バンドルが縮む）
+      動くなら `cloudflare.config.ts` の `compatibilityFlags` を外す（バンドルが縮む）
 
 ## Phase 1 — デプロイして実測する【最優先】
 
@@ -100,7 +100,7 @@ MCP ツールと Web UI の主要画面は骨組みに含まれている。
 
 ### 未実装の機能
 
-- [ ] **フィードの追加・削除**（現状は wrangler から INSERT するしかない）
+- [ ] **フィードの追加・削除**（追加は Web UI で実装済み。削除は未実装）
       - 追加時は URL の疎通と形式（RSS/Atom）を検証する
       - 初回取得で全件取り込み、**未読のまま**積む
       - 削除は `ON DELETE CASCADE` で記事も消える

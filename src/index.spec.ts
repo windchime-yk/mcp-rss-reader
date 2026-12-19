@@ -70,7 +70,13 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
-function fakeEnv(overrides: Partial<Env> = {}): Env {
+/**
+ * テスト用の Env。
+ *
+ * 生成される Env は cloudflare.config.ts の値をリテラル型で持つ（ACCESS_AUD が実際の AUD タグの型になる）。
+ * 別の値や空文字を入れて分岐を確かめたいので、上書きは string で受ける
+ */
+function fakeEnv(overrides: { [K in keyof Env]?: string } = {}): Env {
   const env = { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, ...overrides };
   // テスト用のスタブ。D1 などは触らない経路だけを見る
   // oxlint-disable-next-line no-unsafe-type-assertion

@@ -56,7 +56,7 @@ web.onError((err, c) => {
     );
   }
 
-  // 想定外は握り潰さない。wrangler tail で追えるように残す
+  // 想定外は握り潰さない。pnpm tail（cf observability tail）で追えるように残す
   console.error(err);
   if (isApi) return c.text("Internal error", 500);
   return c.html(

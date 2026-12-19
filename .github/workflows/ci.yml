@@ -1,0 +1,48 @@
+# PR と main への push で、手元で確かめていたことを自動で確認する。
+#
+# 本番へのデプロイはここでは行わない（main へのマージで Workers Builds が行う）。
+# ここで走る cf のコマンドはどれもローカルで完結し、Cloudflare の認証情報は要らない。
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      # pnpm のバージョンは package.json の packageManager から読む
+      - uses: pnpm/action-setup@v6
+
+      # Node.js のバージョンは package.json の volta.node から読む
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # フォーマット・リントと型チェック（cf workers types で型を生成してから
+      # oxlint --type-aware --type-check）・テスト
+      - run: pnpm check
+
+      - run: pnpm build
+
+      # ビルド結果を使ってデプロイ内容を検証する。API には何も送らない
+      - name: デプロイの dry-run（バインディング）
+        run: pnpm exec cf deploy --prebuilt --dry-run
+
+      - name: デプロイの dry-run（カスタムドメインと Cron）
+        run: pnpm exec cf workers triggers deploy --prebuilt --dry-run
