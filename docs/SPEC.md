@@ -2,7 +2,7 @@
 
 ## 概要
 
-Cloudflare Workers 上でホストする自分専用の RSS リーダー。Web UI と MCP サーバーの二つの入口を持つ。
+Cloudflare Workers 上でホストする自分専用（単一ユーザー）の RSS リーダー。Web UI と MCP サーバーの二つの入口を持つ。セットアップと使い方は README を参照。
 
 **閲覧・検索・既読・スター管理は両方の入口からできる。** 購読の追加・削除は Web UI のみ（MCP ツールには含めない）。
 
@@ -14,23 +14,31 @@ domain/     規則。外部ライブラリにも D1 にも fetch にも依存し
     article-id.ts / feed-id.ts / dedup-key.ts   識別子
     instant.ts                                  時点（ISO8601 を保証）
     limit.ts / search-term.ts / before-timestamp.ts
+    feed-url.ts                                 購読 URL（http / https に限る）
     identifier.ts                               ID 3種が共有する検証
+    value-object.ts                             値オブジェクトの基底
   article.ts  未読の定義、一括既読の対象判定
   feed.ts     取得ポリシー（失敗の重み・閾値・バックオフ）、取得状況の判定
   ports.ts    リポジトリと Clock と Fetcher の形
 app/        ユースケース。ドメインとリポジトリを組み合わせる
   reading.ts     閲覧・検索・既読・スター
+  subscribing.ts 購読の追加
   refreshing.ts  Cron の取得処理
 infra/      実装。SQL と HTTP はここにだけ置く
   d1-repositories.ts / feed-fetcher.ts / clock.ts / container.ts
 adapters/   入口。呼ぶだけ
-  mcp.ts / web/routes.tsx / web/layout.tsx / scheduled.ts
+  mcp.ts / scheduled.ts
+  access-jwt.ts  /mcp で Cloudflare Access の JWT を検証する
+  web/routes.tsx / web/layout.tsx / web/favicon.ts
 lib/        パーサ・文字コード判定
 ```
 
 テストは実装に隣接させる（`*.spec.ts`）。DI コンテナは入れず、`infra/container.ts` の関数2つで組み立てる。
 
-**ドメイン層が依存してよい外部ライブラリは zod と `@std/ulid` だけ。** `@std/ulid` は `Identifier.generate()` のため。「ID は ULID である」は採番の方式を決めるドメインの規則なので、永続化層が `ulid()` を直接呼ぶのではなくドメインを通す。 値オブジェクトの不変条件を zod スキーマで書くためである。値の正しさを手書きの `if` で表すと条件の書き漏らしに気付けないので、ここは宣言的な記述に寄せる。zod は境界（MCP の `inputSchema`）で既に使っておりバンドルにも載っているため、追加コストは無い。それ以外のライブラリは境界と infra に置く。
+**ドメイン層が依存してよい外部ライブラリは zod と `@std/ulid` だけ。** それ以外のライブラリは境界と infra に置く。
+
+- **zod** は、値オブジェクトの不変条件をスキーマで書くため。値の正しさを手書きの `if` で表すと条件の書き漏らしに気付けないので、宣言的な記述に寄せる。zod は境界（MCP の `inputSchema`）で既に使っておりバンドルにも載っているため、追加コストは無い
+- **`@std/ulid`** は `Identifier.generate()` のため。「ID は ULID である」は採番の方式を決めるドメインの規則なので、永続化層が `ulid()` を直接呼ぶのではなくドメインを通す
 
 **値オブジェクトはクラスで表現する。** 生成は静的ファクトリ `from()` のみ（コンストラクタは外から呼べない）。`Limit` と `BeforeTimestamp` は「クランプ関数を呼び忘れる」経路が存在しないので、上限超過や未来時刻の指定が入口をすり抜けない。
 
@@ -150,7 +158,7 @@ MCP 2026-07-28 仕様でプロトコルコアがステートレス化された�
 | デプロイ | main へのマージで Workers Builds が実行（`npx cf build` → `npx cf deploy --prebuilt`）。手元からは `pnpm deploy` |
 | ログ | `pnpm tail`（`cf observability tail`。Workers Logs が有効であること） |
 
-Worker の設定は Cloudflare CLI（`cf`）の `cloudflare.config.ts` に置く。Wrangler（`wrangler.jsonc`）からは #8 で移行した。`cf` の D1 コマンドはデータベース名ではなく ID を取り、既定でリモートを操作する（ローカルは `--local`）。
+Worker の設定は Cloudflare CLI（`cf`）の `cloudflare.config.ts` に置く（#8 で Wrangler から移行した）。`cf migrate` が Hono を検出したため、ビルドは Vite + `@cloudflare/vite-plugin` で行う。`cf` の D1 コマンドはデータベース名ではなく ID を取り、既定でリモートを操作する（ローカルは `--local`）。
 
 型検査は `tsc --noEmit` ではなく oxlint の型認識モードで行う。`oxlint-tsgolint` が typescript-go を同梱しているため、`typescript` パッケージへの依存を持たない。この機能は Oxc 公式で experimental 扱いである点に留意する。
 
@@ -289,6 +297,17 @@ Cron の起動は毎回コールドに近いので、効くのは初回側の 5.
 
 **この方式を採る理由**：Cron Trigger の CPU time は無料プランで 10ms。`fetch()` や D1 クエリの待ち時間は CPU time に含まれないが、XML パースは丸ごと乗る。20本を一括処理すると10msを大幅に超える。加えて Cron は失敗しても自動リトライされないが、1本ずつなら CPU 超過で落ちても `next_fetch_at` が進んでいないため次のティックが自然に拾い、リトライ不在を設計で埋められる。
 
+**パーサは htmlparser2（xmlMode）を採用した。** 手書きのパーサより全サイズで速かったため。実測値（参考）:
+
+| フィード全体 | デコード | パース（全件） | パース（定常） |
+|---|---|---|---|
+| 65KB | 0.27ms | 0.21ms | — |
+| 212KB | 1.01ms | 0.48ms | — |
+| 609KB | 2.85ms | 1.04ms | — |
+| 825KB | 3.78ms | 1.49ms | 0.15ms |
+
+デコードが支配的で、早期打ち切りはデコードには効かない。日本語の比率でデコード時間が変わる（同サイズで ASCII 0.19ms / 日本語 1.60ms）。
+
 ### パースの打ち切り
 
 CPU time を守るため、パーサに2つの上限を置く。
@@ -350,7 +369,7 @@ UPDATE articles
 
 **`body_text` は htmlparser2 に通して作る。** 正規表現で剥がすと2点破綻する。実体参照の対応表が有限になり `&hellip;` や `&eacute;` が生のまま残る（`doesn&rsquo;t` が保存され、`doesn't` で検索しても当たらない）。また `/<[^>]+>/` は属性値の中の `>` で切れ、属性の断片が本文に混入する。フィードの本文は CDATA 包みが大半で、CDATA 内の実体参照はパーサが触らないまま届くため、この処理は常時効いている。
 
-記事数が増えて体感が悪化したら FTS5 へ移行する。移行時の注意：
+記事数が増えて体感が悪化したら FTS5 へ移行する（#16）。移行時の注意：
 
 - SQLite の組み込みトークナイザは3種とも CJK を正しく扱えない。`trigram` は標準搭載だが2文字語をインデックスできないため短い CJK クエリは LIKE にフォールバックする必要がある。あるいは `Intl.Segmenter`（V8 組み込み・Workers でそのまま使える）で格納側と検索側に同じ分割をかける
 - 仮想テーブルを含む DB は**エクスポートできない**。バックアップ手段が変わる
@@ -457,31 +476,27 @@ MCP ツールには含めない。エージェントに購読先を増やさせ�
 
 ### マネージド OAuth を選んだ理由
 
-claude.ai のカスタムコネクタは、未認証の `/mcp` が返す `401` + `WWW-Authenticate` を起点に、メタデータ（RFC 9728 / RFC 8414）→ 動的クライアント登録 → ブラウザでのログイン → トークン発行の順に辿る。どれかが欠けると連携できない（Issue #5: `/authorize` が 404 だった）。
+claude.ai のカスタムコネクタは、未認証の `/mcp` が返す `401` + `WWW-Authenticate` を起点に、メタデータ（RFC 9728 / RFC 8414）→ 動的クライアント登録 → ブラウザでのログイン → トークン発行の順に辿る。マネージド OAuth を有効にすると、これを Access がすべて受け持つ。
 
-経緯:
+Access はクライアントの不透明なトークンを本人の情報に解決し、ブラウザでログインしたときと同じ `Cf-Access-Jwt-Assertion` を付けて Worker に転送する。`aud` も Web UI と同じアプリの AUD タグになる（実際の接続で確認済み）。
 
-1. 当初は `/mcp` を Access の対象外（Bypass）にし、Worker 内の静的 Bearer トークン（`MCP_TOKEN`）で守っていた
-2. 次に `/mcp` を独立した Access アプリにし、**Service Token + Service Auth ポリシー**で守った（#3）。Claude Desktop のローカル MCP 設定から `mcp-remote` に `--header` で `CF-Access-Client-Id` / `CF-Access-Client-Secret` を渡して繋ぐ。ただし claude.ai のカスタムコネクタはカスタムヘッダに対応しておらず、web / モバイルから直接繋ぐ経路が無かった
-3. claude.ai から繋ぐため、Access の**マネージド OAuth**に一本化した（Issue #5）。Service Auth のアプリは削除し、Claude Desktop も `mcp-remote` のヘッダを外して OAuth で繋ぐ
-
-Worker 側で OAuth サーバーを持つ案（`@cloudflare/workers-oauth-provider` + KV + 自前の同意画面。Issue #4）も実装したが、次の理由で見送り、マネージド OAuth にした。
-
-- エンドポイント・トークンの保存・同意画面を Access が持つので、Worker は JWT を検証するだけで済む。KV も不要
+- エンドポイント・トークンの保存・同意画面を Access が持つので、Worker は JWT を検証するだけで済む。KV も要らない
 - Web UI と同じ Access ポリシーで判定される。認証の入口が1つにまとまり、Access の除外パスを管理しなくてよい
 - Zero Trust の Free プラン（50ユーザーまで無料）で使える。2026-12 時点のドキュメントにプラン制限の記載は無い
 
-**注意: claude.ai の web / モバイルとマネージド OAuth の組み合わせで接続に失敗する報告がある**（#3 の調査時点）。疎通が取れなかった場合、`/mcp` に繋がる経路が無くなる。その場合は #3 の Service Auth 構成（Claude Desktop + `mcp-remote` + サービストークン）に戻すのが最短。Worker の JWT 検証はサービストークンの JWT（`email` が無く `common_name` が入る）を通さないので、戻すときはそこも直す。
+claude.ai・Claude Desktop（claude.ai のコネクタをそのまま使う）・Claude Code から接続できることを確かめている（2026-12）。
 
-Access はクライアントの不透明なトークンを本人の情報に解決し、ブラウザでログインしたときと同じ `Cf-Access-Jwt-Assertion` を付けて Worker に転送する。
+**経緯。** 当初は `/mcp` を Access の対象外にして Worker 内の静的 Bearer トークンで守り、次に Access の Service Token + Service Auth ポリシーで守った（#3）。どちらも claude.ai のカスタムコネクタからは繋げなかったため、マネージド OAuth に一本化した（#5）。Worker 側で OAuth サーバーを持つ案（`@cloudflare/workers-oauth-provider` + KV + 自前の同意画面）も検討したが見送った（#4）。
+
+**claude.ai で「Unknown client ID」になったら。** マネージド OAuth を有効にする前に連携を試していると、claude.ai に古いクライアント登録が残る。コネクタを削除して追加し直すと、登録がやり直される。
 
 ### Access の設定
 
 この設定はリポジトリに残らない。
 
-- `rss.whyk.dev` の Access アプリ1つでドメイン全体（`/mcp` を含む）を守る。`/mcp` 用の Bypass や Service Auth のアプリは置かない（より具体的なパスのアプリが優先されるため、残っていると `/mcp` だけそちらの判定になる）
+- カスタムドメイン（このリポジトリの本番では `rss.whyk.dev`）全体を Access アプリ1つで守る。`/mcp` 用の Bypass や Service Auth のアプリは置かない（より具体的なパスのアプリが優先されるため、残っていると `/mcp` だけそちらの判定になる）
 - そのアプリの **Advanced settings** で **Managed OAuth** を有効にする
-- **Allowed redirect URIs** に Claude のコールバック `https://claude.ai/api/mcp/auth_callback` を入れる。Claude Code から繋ぐ場合は **Allow localhost clients** も有効にする
+- **Allowed redirect URIs** に Claude のコールバック `https://claude.ai/api/mcp/auth_callback` を入れる。Claude Code や `mcp-remote` から繋ぐ場合は **Allow localhost clients** も有効にする。Allow loopback clients と Allow device authorization は使わないので無効のままにする
 - **Access token lifetime** は短く（既定 15 分）、**Grant session duration** は長め（1〜2 週間）にする。アクセストークンが切れるたびに Access がポリシーを評価し直す
 
 疎通で確かめる。
@@ -499,9 +514,10 @@ curl -sI -X POST https://rss.whyk.dev/    # → 同じく 401（ブラウザで�
 
 **`workers.dev` を閉じてカスタムドメインに固定する。** Access はカスタムドメインの手前に立つので、`workers.dev` のアドレスを開けたままにすると、そちらから Access を回避して全記事を読み書きできてしまう。URL は推測可能な形式なので、閉じるまでは公開されているのと変わらない。
 
-```jsonc
-"workers_dev": false,
-"routes": [{ "pattern": "rss.whyk.dev", "custom_domain": true }],
+```ts
+// cloudflare.config.ts
+workersDev: false,
+domains: ["rss.whyk.dev"],
 ```
 
 **`/mcp` では `Cf-Access-Jwt-Assertion` を Worker でも検証する**（`src/adapters/access-jwt.ts`、設定は `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD`）。Cloudflare のドキュメントが、マネージド OAuth の背後にある MCP サーバーに求めている。Access の設定を誤って `/mcp` を素通りさせても閉じる。署名・`iss`（チームドメイン）・`aud`（Access アプリの AUD タグ）・`exp`/`nbf` を確かめる。`Cf-Access-Authenticated-User-Email` ヘッダは Access を通らない経路では誰でも付けられるので根拠にしない。設定が空なら `/mcp` は 500 を返す。
@@ -509,22 +525,27 @@ curl -sI -X POST https://rss.whyk.dev/    # → 同じく 401（ブラウザで�
 **Web UI では JWT を検証しない。** 入口をカスタムドメインに固定した時点で経路は1本になるため、JWT 検証はダッシュボード設定の事故に対する保険にとどまる。単一ユーザーで設定を触るのも本人だけという前提では割に合わないと判断した。ドメインを増やす、あるいは他人に設定を任せる場合は、`/mcp` と同じ検証を入れること。
 
 - 単一ユーザー前提のため、ロール分岐・他者リソースアクセス制御は設けない。認可は Access のポリシーを通ったかどうかのみ
-- 静的 Bearer トークン（`MCP_TOKEN`）は廃止した。`/mcp` も Access の内側にあるので、トークンが Worker に届く前に Access で止まる。Claude Code もマネージド OAuth で繋ぐ
+- `/mcp` 専用のトークンは持たない。`/mcp` も Access の内側にあるので、Access を通らないリクエストは Worker に届かない
 
 ---
 
 ## 未実装・未確認
 
+作業の管理は GitHub の Issue で行う。ここには仕様に関わるものだけを挙げる。
+
 ### 未実装
 
-- **購読の削除。** 追加は Web UI から可能。削除はまだ無い（記事も消すか、外部キー制約をどう扱うかの判断が要る）
-- **未読数の集計。** `list_feeds` も `/feeds` 画面もフィードごとの未読数を返していない。全体の未読数（`countUnread`）だけが Web のヘッダに出る
-- **FTS5 への移行。** 現状は `LIKE`
+- **購読の削除**（#13）。追加は Web UI から可能。削除はまだ無い（記事も消すか、外部キー制約をどう扱うかの判断が要る）
+- **フィードごとの未読数**（#19）。`list_feeds` も `/feeds` 画面もフィードごとの未読数を返していない。全体の未読数（`countUnread`）だけが Web のヘッダに出る
+- **Web UI のフィード単位の一括既読**（#14）。API（`POST /api/feeds/:id/read-all`）はあるが、画面に導線が無い
+- **ページング**（#15）。一覧は `Limit` の上限で打ち切られ、続きを見る手段が無い
+- **FTS5 への移行**（#16）。現状は `LIKE`
 
-### 未確認
+### 未確認（#12）
 
 - **他フィードの `ETag` 対応状況**：Cloudflare Blog は ETag を返さなかった。同様のフィードが多いなら `Last-Modified` が主経路になる
 - **D1 batch の各文がクエリ数にカウントされるか**：1回の Worker 実行あたり無料プランは50クエリ。カウントされる場合、1回のインポート上限は約550行になる
+- **`TextDecoder` が Shift_JIS / EUC-JP を通すか**：Cron のログの `encodingFellBack` が `true` なら未対応
 
 ### 解決済み
 
@@ -533,6 +554,23 @@ curl -sI -X POST https://rss.whyk.dev/    # → 同じく 401（ブラウザで�
 - ~~**`FETCH_INTERVAL_MIN` が未配線**~~ → `container.ts` で読んで取得ポリシーに渡すよう修正済み
 
 ---
+
+## 変えるときに注意する設計判断
+
+理由があって決めたもの。詳細は各節を参照。変えるときはこの文書の該当箇所も直す。
+
+- **記事の主キーは ULID**。`guid` を露出 ID にしない（「記事の同一性」）
+- **重複判定は `dedup_key`**、URL 正規化は denylist 方式（「記事の同一性」）
+- **実サイトの本文再取得はしない**。RSS に入っている分だけ保存する（「本文の扱い」）
+- **一覧系ツールは本文を返さない**（「MCP ツール」）
+- **フィード単位の一括既読は `before_timestamp` 必須**、全体一括は無し（「一括既読の対象範囲」）
+- **スター済みは未読一覧・未読数から除外**し、一括既読でもスキップする
+- **`/mcp` は Cloudflare Access のマネージド OAuth で守り、Worker でも JWT を検証する**。Bypass にしない（「権限・認証」）
+- **規則は `src/domain/` に置く**。MCP と Web は薄いアダプタに留め、上限クランプ・`before_timestamp` の丸め・スター除外を入口ごとに実装しない
+- **`src/domain/` は zod と `@std/ulid` 以外の外部ライブラリに依存させない**（「概要」）
+- **`Limit` と `BeforeTimestamp` はスマートコンストラクタ経由でのみ作る**。生の number / string を直接渡す抜け道を作らない
+- **SQL は `src/infra/d1-repositories.ts` にだけ書く**
+- **Web UI に Web フォントを読み込まない**（「Web UI」）
 
 ## 確定した数値（Cloudflare 公式の制限より）
 

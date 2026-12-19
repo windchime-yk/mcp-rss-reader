@@ -120,7 +120,7 @@ describe("/mcp の保護", () => {
     expect(res.status).toBe(403);
   });
 
-  it("静的な Bearer トークンでは通さない（MCP_TOKEN は廃止）", async () => {
+  it("Bearer トークンだけでは通さない（/mcp 専用のトークンは持たない）", async () => {
     const res = await callMcp({ authorization: "Bearer anything" });
     expect(res.status).toBe(403);
   });
