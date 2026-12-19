@@ -113,16 +113,33 @@ MCP ツールと Web UI の主要画面は骨組みに含まれている。
 
 **`/mcp` を Bypass にしてはいけない。** Worker は JWT を検証するが、Access が最初の関門であることに変わりはない。
 
-- [ ] `rss.whyk.dev` の Access アプリで Managed OAuth を有効にし、
-      Allowed redirect URIs に `https://claude.ai/api/mcp/auth_callback` を入れる。
-      `mcp-remote` / Claude Code 用に Allow localhost clients も有効にする
-      （詳細は SPEC「権限・認証」）
-- [ ] `rss.whyk.dev/mcp` の Access アプリ（#3 の Service Auth）を削除する。
-      残っていると `/mcp` だけそちらの判定になる
-- [ ] 不要になった Service Token を Zero Trust から削除する
-- [ ] 未認証で `/mcp` を叩き、Access が 401 と `WWW-Authenticate` を返すか
-      （200 なら Access が効いていない。302 なら Managed OAuth が効いていない）
-- [ ] `/` がログイン無しで 302 になるか（200 なら Access が効いていない）
+**main へのマージで本番に自動デプロイされる（Workers Builds）。この順番で行うこと。**
+#3 の Service Auth 構成からの移行では、デプロイした時点で Claude Desktop（`mcp-remote` + Service Token）が切れる。
+Service Token 経由の JWT には `email` が無く、Worker が 403 で弾くため。
+また `/mcp` の Service Auth アプリが残っている間は claude.ai の OAuth も始まらない。
+デプロイから手順 4 までの間はどちらからも繋がらないので、続けて行う。
+
+1. [ ] `rss.whyk.dev` の Access アプリで Managed OAuth を有効にし、
+       Allowed redirect URIs に `https://claude.ai/api/mcp/auth_callback` を入れる。
+       `mcp-remote` / Claude Code 用に Allow localhost clients も有効にする
+       （詳細は SPEC「権限・認証」）
+2. [ ] マージ前に、Managed OAuth が効いているかをドメインのルートで確かめる
+       （`/mcp` はまだ Service Auth アプリの判定なので `/` で見る）
+       ```
+       curl -sI -X POST https://rss.whyk.dev/   # → 401 + WWW-Authenticate（302 なら効いていない）
+       ```
+3. [ ] マージする（自動でデプロイされる）
+4. [ ] すぐに `rss.whyk.dev/mcp` の Access アプリ（#3 の Service Auth）を削除する。
+       残っていると `/mcp` だけそちらの判定になる
+5. [ ] 未認証で `/mcp` を叩き、Access が 401 と `WWW-Authenticate` を返すか
+       （200 なら Access が効いていない。302 なら Managed OAuth が効いていない）
+6. [ ] Claude Desktop・claude.ai から繋ぎ直す（上の「MCP クライアントから繋ぐ」）
+7. [ ] 両方の接続を確認してから、不要になった Service Token を Zero Trust から削除する。
+       **確認前に消さないこと。** 戻すときに同じトークンを使える
+
+戻し方: PR を revert して main に入れる（自動でデプロイされる）→ `rss.whyk.dev/mcp` の
+Access アプリを作り直し、残しておいた Service Token の Service Auth ポリシーを載せる →
+Claude Desktop の `mcp-remote` に `--header` を戻す。
 
 ## Phase 3 — 必要になったら
 

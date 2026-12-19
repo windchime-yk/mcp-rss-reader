@@ -482,11 +482,11 @@ Access はクライアントの不透明なトークンを本人の情報に解�
 疎通で確かめる。
 
 ```bash
-curl -sI https://rss.whyk.dev/            # → 302（ブラウザ向け。Access のログインへ）
 curl -sI -X POST https://rss.whyk.dev/mcp # → 401 + WWW-Authenticate（Access が返す。OAuth のディスカバリ先を指す）
+curl -sI -X POST https://rss.whyk.dev/    # → 同じく 401（ブラウザで開けば Access のログイン画面へ飛ぶ）
 ```
 
-`/mcp` が 200 なら Access が効いていない（Worker が JWT を検証するので実際には 403 になるが、Access を見直すこと）。302 なら Managed OAuth が効いていない。
+`/mcp` や `/` が 200 なら Access が効いていない（Worker が JWT を検証するので実際には 403 になるが、Access を見直すこと）。302 なら Managed OAuth が効いていない。
 
 見分け方として、Access が返す応答には `cf-access-domain` / `cf-access-aud` ヘッダが付き、Worker まで届いていないことが分かる。Worker が返した応答にはこれらが付かない。
 
