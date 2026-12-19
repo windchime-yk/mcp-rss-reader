@@ -144,8 +144,13 @@ MCP 2026-07-28 仕様でプロトコルコアがステートレス化された�
 |------|---------|
 | リント | `pnpm lint`（oxlint） |
 | 整形 | `pnpm format`（oxfmt。Markdown は対象外） |
-| 型検査 | `pnpm typecheck`（`oxlint --type-aware --type-check`） |
+| 型検査 | `pnpm typecheck`（`cf workers types` で型を生成してから `oxlint --type-aware --type-check`） |
 | テスト | `pnpm test`（vitest） |
+| 開発サーバー | `pnpm dev`（`cf dev`。Vite と `@cloudflare/vite-plugin` で動く） |
+| デプロイ | main へのマージで Workers Builds が実行（`npx cf build` → `npx cf deploy --prebuilt`）。手元からは `pnpm deploy` |
+| ログ | `pnpm tail`（`cf observability tail`。Workers Logs が有効であること） |
+
+Worker の設定は Cloudflare CLI（`cf`）の `cloudflare.config.ts` に置く。Wrangler（`wrangler.jsonc`）からは #8 で移行した。`cf` の D1 コマンドはデータベース名ではなく ID を取り、既定でリモートを操作する（ローカルは `--local`）。
 
 型検査は `tsc --noEmit` ではなく oxlint の型認識モードで行う。`oxlint-tsgolint` が typescript-go を同梱しているため、`typescript` パッケージへの依存を持たない。この機能は Oxc 公式で experimental 扱いである点に留意する。
 
@@ -255,7 +260,7 @@ Cron は `* * * * *`（毎分）を1本だけ登録し、1回の起動で処理�
 
 20フィードなら全周が20分程度で回る。
 
-**設定値**は `wrangler.jsonc` の `vars` に置き、`infra/container.ts` で読んでポリシーに渡す。
+**設定値**は `cloudflare.config.ts` の `env`（`bindings.text()`）に置き、`infra/container.ts` で読んでポリシーに渡す。
 
 | var | 既定 | 意味 |
 |-----|------|------|
@@ -570,4 +575,4 @@ return handler.fetch(request);
 
 `McpAgent` は非推奨かつ機能凍結、SSE も非推奨。新規はステートレスな Streamable HTTP ハンドラを使う。このリポジトリでは Hono の `/mcp` ルートで Access の JWT を検証してから `c.req.raw` を渡している。
 
-Secrets は `wrangler.jsonc` に現れないため、`wrangler types` が生成する `Env` に載らない。使うときは `src/env.d.ts` を作って宣言マージで補う（現在は Secrets を使っていない）。
+`Env` の型は `pnpm cf-typegen`（`cf workers types`）が `cloudflare.config.ts` から `.cloudflare/types/index.d.ts` に生成する。`bindings.text()` の値はリテラル型になる。Secrets は現在使っていない。使うときは `cloudflare.config.ts` で宣言し、値は `cf workers secrets update` で入れる。

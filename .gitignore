@@ -1,16 +1,17 @@
 # 依存関係
 node_modules/
 
-# Cloudflare Workers / Wrangler
+# Cloudflare CLI（cf）
+# ビルド出力・生成された型（`pnpm cf-typegen` で再生成する）・ローカルの D1 などの状態
+.cloudflare/
+# Wrangler 時代の生成物。残っていれば消してよい
 .wrangler/
-# wrangler types で生成される。各自 `npm run cf-typegen` で再生成する
 worker-configuration.d.ts
-# ローカル開発用のシークレット（MCP_TOKEN など）
+dist/
+# ローカル開発用のシークレット（現在は使っていない）
 .dev.vars
 .dev.vars.*
 !.dev.vars.example
-# 旧 wrangler が生成する dist
-dist/
 
 # 環境変数
 .env

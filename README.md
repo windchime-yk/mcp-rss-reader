@@ -30,19 +30,25 @@ node --experimental-strip-types test-domain.ts
 
 ## 起動
 
+Cloudflare CLI（`cf`）を使う。初回は `cf auth login` でログインしておく。
+
 ```
-npm install
-npx wrangler d1 create mcp-rss-reader   # UUID を wrangler.jsonc に入れる
-npm run cf-typegen
-npm run db:migrate:local
-npm run dev
+pnpm install
+pnpm cf-typegen         # cloudflare.config.ts から Env の型を生成（.cloudflare/types）
+pnpm db:migrate:local   # ローカルの D1 にスキーマを適用
+pnpm db:seed:local      # 任意。画面確認用のデータを入れる
+pnpm dev
 ```
+
+設定は `cloudflare.config.ts` にある。D1 を作り直すときは `cf d1 create --name mcp-rss-reader` を実行し、出力された ID を `cloudflare.config.ts` と `package.json` の `db:*` scripts に入れる。
+
+デプロイは main へのマージで Workers Builds が行う（ビルド `npx cf build`、デプロイ `npx cf deploy --prebuilt`）。手元からは `pnpm deploy`。ログは `pnpm tail`。
 
 Secrets の設定は無い。`/mcp` の認可は Cloudflare Access のマネージド OAuth が持つので、Worker 側にトークンを置かない。
 
 ## claude.ai から繋ぐ（Access のマネージド OAuth）
 
-1. `wrangler.jsonc` の `ACCESS_TEAM_DOMAIN`（`xxx.cloudflareaccess.com`）と `ACCESS_AUD`（`rss.whyk.dev` の Access アプリの AUD タグ）を埋めてデプロイする
+1. `cloudflare.config.ts` の `ACCESS_TEAM_DOMAIN`（`xxx.cloudflareaccess.com`）と `ACCESS_AUD`（`rss.whyk.dev` の Access アプリの AUD タグ）を埋めてデプロイする
 2. `rss.whyk.dev` の Access アプリで Managed OAuth を有効にし、Allowed redirect URIs に `https://claude.ai/api/mcp/auth_callback` を入れる。`/mcp` 用の別アプリは置かない
 3. claude.ai のコネクタ設定に `https://rss.whyk.dev/mcp` を追加し、「連携させる」を押す → Access でログイン
 
