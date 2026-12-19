@@ -26,10 +26,10 @@ jobs:
       # pnpm のバージョンは package.json の packageManager から読む
       - uses: pnpm/action-setup@v6
 
-      # Node.js のバージョンは package.json の volta.node から読む
+      # Node.js のバージョンは .node-version から読む（proto と同じファイル）
       - uses: actions/setup-node@v7
         with:
-          node-version-file: package.json
+          node-version-file: .node-version
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
