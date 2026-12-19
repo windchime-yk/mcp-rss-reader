@@ -42,7 +42,12 @@ pnpm dev
 
 設定は `cloudflare.config.ts` にある。D1 を作り直すときは `cf d1 create --name mcp-rss-reader` を実行し、出力された ID を `cloudflare.config.ts` と `package.json` の `db:*` scripts に入れる。
 
-デプロイは main へのマージで Workers Builds が行う（ビルド `npx cf build`、デプロイ `npx cf deploy --prebuilt`）。手元からは `pnpm deploy`。ログは `pnpm tail`。
+デプロイは main へのマージで Workers Builds が行う。手元からは `pnpm deploy`。ログは `pnpm tail`。Workers Builds の設定はダッシュボードにしか無いので、コマンドをここに残す。
+
+| ブランチ | ビルド | デプロイ |
+|---|---|---|
+| `main` | `npx cf build` | `npx cf deploy --prebuilt`（本番に反映） |
+| それ以外 | `npx cf build` | `npx cf workers versions create --prebuilt`（バージョンをアップロードするだけ） |
 
 Secrets の設定は無い。`/mcp` の認可は Cloudflare Access のマネージド OAuth が持つので、Worker 側にトークンを置かない。
 
