@@ -56,7 +56,7 @@ docs/SPEC.md  仕様と設計判断
 
 - Cloudflare アカウント（Workers・D1・Zero Trust はどれも無料プランで足りる）
 - Cloudflare で管理しているドメイン（Access はカスタムドメインの手前に立つため、`workers.dev` は使わない）
-- Node.js 24（`package.json` の `volta.node`）と pnpm 11（`packageManager`）
+- Node.js 24（`.node-version`）と pnpm 11（`package.json` の `packageManager`）。[proto](https://moonrepo.dev/proto) を使っていれば、どちらもこのファイルから読まれる
 - Cloudflare CLI（`cf`）。`pnpm add --global cf` で入れ、`cf auth login` でログインする
 
 ### 手順
