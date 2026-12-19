@@ -158,8 +158,6 @@ MCP 2026-07-28 仕様でプロトコルコアがステートレス化された�
 | デプロイ | main へのマージで Workers Builds が実行（`npx cf build` → `npx cf deploy --prebuilt`）。手元からは `pnpm deploy` |
 | ログ | `pnpm tail`（`cf observability tail`。Workers Logs が有効であること） |
 
-Worker の設定は Cloudflare CLI（`cf`）の `cloudflare.config.ts` に置く（#8 で Wrangler から移行した）。`cf migrate` が Hono を検出したため、ビルドは Vite + `@cloudflare/vite-plugin` で行う。`cf` の D1 コマンドはデータベース名ではなく ID を取り、既定でリモートを操作する（ローカルは `--local`）。
-
 型検査は `tsc --noEmit` ではなく oxlint の型認識モードで行う。`oxlint-tsgolint` が typescript-go を同梱しているため、`typescript` パッケージへの依存を持たない。この機能は Oxc 公式で experimental 扱いである点に留意する。
 
 ---
@@ -365,16 +363,9 @@ UPDATE articles
 
 **「検索していない」と「検索したが0件」は区別して返す。** 空白のみのクエリは `SearchTerm` が検索とみなさないので、`searchArticles` は空の一覧ではなく「未検索」を返す。空配列に潰すとエージェントは「該当なし」と解釈して諦め、Web も案内文と0件表示を出し分けられない。MCP の `z.string().min(1)` は空白のみを通してしまうため、この区別は境界だけでは作れない。
 
-まず `LIKE` で実装する。`body_text` 列（タグを剥がしたもの）を対象にする。`body_html` に対して LIKE を掛けると `class` や `img` がヒットして全記事が返るため。
+`LIKE` で実装する。`body_text` 列（タグを剥がしたもの）を対象にする。`body_html` に対して LIKE を掛けると `class` や `img` がヒットして全記事が返るため。
 
 **`body_text` は htmlparser2 に通して作る。** 正規表現で剥がすと2点破綻する。実体参照の対応表が有限になり `&hellip;` や `&eacute;` が生のまま残る（`doesn&rsquo;t` が保存され、`doesn't` で検索しても当たらない）。また `/<[^>]+>/` は属性値の中の `>` で切れ、属性の断片が本文に混入する。フィードの本文は CDATA 包みが大半で、CDATA 内の実体参照はパーサが触らないまま届くため、この処理は常時効いている。
-
-記事数が増えて体感が悪化したら FTS5 へ移行する（#16）。移行時の注意：
-
-- SQLite の組み込みトークナイザは3種とも CJK を正しく扱えない。`trigram` は標準搭載だが2文字語をインデックスできないため短い CJK クエリは LIKE にフォールバックする必要がある。あるいは `Intl.Segmenter`（V8 組み込み・Workers でそのまま使える）で格納側と検索側に同じ分割をかける
-- 仮想テーブルを含む DB は**エクスポートできない**。バックアップ手段が変わる
-- D1 はトランザクション未対応（2026年3月時点）のため、本文テーブルと FTS インデックスの整合性はアプリ側で担保する
-- FTS5 はハイフンを NOT 演算子として解釈する。`claude-code` のような技術用語で壊れるためクエリのサニタイズが必須
 
 ---
 
@@ -486,7 +477,7 @@ Access はクライアントの不透明なトークンを本人の情報に解�
 
 claude.ai・Claude Desktop（claude.ai のコネクタをそのまま使う）・Claude Code から接続できることを確かめている（2026-12）。
 
-**経緯。** 当初は `/mcp` を Access の対象外にして Worker 内の静的 Bearer トークンで守り、次に Access の Service Token + Service Auth ポリシーで守った（#3）。どちらも claude.ai のカスタムコネクタからは繋げなかったため、マネージド OAuth に一本化した（#5）。Worker 側で OAuth サーバーを持つ案（`@cloudflare/workers-oauth-provider` + KV + 自前の同意画面）も検討したが見送った（#4）。
+**経緯。** 当初は `/mcp` を Access の対象外にして Worker 内の静的 Bearer トークンで守り、次に Access の Service Token + Service Auth ポリシーで守った。どちらも claude.ai のカスタムコネクタからは繋げなかったため、マネージド OAuth に一本化した。Worker 側で OAuth サーバーを持つ案（`@cloudflare/workers-oauth-provider` + KV + 自前の同意画面）も検討したが見送った。
 
 **claude.ai で「Unknown client ID」になったら。** マネージド OAuth を有効にする前に連携を試していると、claude.ai に古いクライアント登録が残る。コネクタを削除して追加し直すと、登録がやり直される。
 
@@ -535,13 +526,12 @@ domains: ["rss.whyk.dev"],
 
 ### 未実装
 
-- **購読の削除**（#13）。追加は Web UI から可能。削除はまだ無い（記事も消すか、外部キー制約をどう扱うかの判断が要る）
-- **フィードごとの未読数**（#19）。`list_feeds` も `/feeds` 画面もフィードごとの未読数を返していない。全体の未読数（`countUnread`）だけが Web のヘッダに出る
-- **Web UI のフィード単位の一括既読**（#14）。API（`POST /api/feeds/:id/read-all`）はあるが、画面に導線が無い
-- **ページング**（#15）。一覧は `Limit` の上限で打ち切られ、続きを見る手段が無い
-- **FTS5 への移行**（#16）。現状は `LIKE`
+- **購読の削除**。追加は Web UI から可能。削除はまだ無い（記事も消すか、外部キー制約をどう扱うかの判断が要る）
+- **フィードごとの未読数**。`list_feeds` も `/feeds` 画面もフィードごとの未読数を返していない。全体の未読数（`countUnread`）だけが Web のヘッダに出る
+- **Web UI のフィード単位の一括既読**。API（`POST /api/feeds/:id/read-all`）はあるが、画面に導線が無い
+- **ページング**。一覧は `Limit` の上限で打ち切られ、続きを見る手段が無い
 
-### 未確認（#12）
+### 未確認
 
 - **他フィードの `ETag` 対応状況**：Cloudflare Blog は ETag を返さなかった。同様のフィードが多いなら `Last-Modified` が主経路になる
 - **D1 batch の各文がクエリ数にカウントされるか**：1回の Worker 実行あたり無料プランは50クエリ。カウントされる場合、1回のインポート上限は約550行になる
