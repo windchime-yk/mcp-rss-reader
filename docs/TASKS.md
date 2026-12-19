@@ -13,11 +13,9 @@ Phase 2 以降を作り込む前に必ず通すこと。
 - [ ] `npx wrangler d1 create mcp-rss-reader` を実行し、出力された UUID を
       `wrangler.jsonc` の `database_id` に入れる
 - [ ] `npm run cf-typegen` で `worker-configuration.d.ts` を生成する
-      （`Env` 型がこれで埋まる。`MCP_TOKEN` / `FETCH_INTERVAL_MIN` /
-      `FEEDS_PER_TICK` / `DB` が含まれることを確認）
+      （`Env` 型がこれで埋まる。`ACCESS_TEAM_DOMAIN` / `ACCESS_AUD` /
+      `FETCH_INTERVAL_MIN` / `FEEDS_PER_TICK` / `DB` が含まれることを確認）
 - [ ] `npm run db:migrate:local` でローカルにスキーマを適用
-- [ ] `npx wrangler secret put MCP_TOKEN` でトークンを設定
-      （生成例: `openssl rand -base64 32`）
 - [ ] `npm run typecheck` を通す
 - [ ] `node --experimental-strip-types test-domain.ts` が通る
       （ドメイン層は依存が無いので install 前でも走る）
@@ -69,12 +67,11 @@ MCP ツールと Web UI の主要画面は骨組みに含まれている。
 
 - [ ] Claude Code から接続して全ツールを一通り叩く
       ```
-      claude mcp add --transport http rss https://<worker>/mcp \
-        --header "Authorization: Bearer <token>"
+      claude mcp add --transport http rss https://rss.whyk.dev/mcp
       ```
-- [ ] claude.ai のカスタムコネクタで繋がるか確認する
-      （リクエストヘッダ認証がベータのため、自分のアカウントで
-      使えるかどうかから確認が要る。使えなければ Claude Code 経由が主になる）
+      （Access のマネージド OAuth でブラウザログインが開く。
+      Access アプリの Allow localhost clients を有効にしておく）
+- [ ] claude.ai のカスタムコネクタで繋がるか確認する（Issue #5）
 - [ ] `mark_read` に `feed_id` だけ渡して、`before_timestamp` 必須のエラーが返るか
 - [ ] `before_timestamp` に `9999-12-31T00:00:00Z` を渡してクランプされるか
 - [ ] スター済みの記事が一括既読で残るか
@@ -101,9 +98,9 @@ MCP ツールと Web UI の主要画面は骨組みに含まれている。
 
 ### 認証
 
-- [ ] Cloudflare Access を Web UI のパスにのみ適用する
-      **`/mcp` は Access の対象外にすること**（対象に含めると Claude から繋がらない）
-- [ ] 未認証で `/mcp` を叩き、401 と `WWW-Authenticate` が返るか
+- [ ] Cloudflare Access をドメイン全体（`/mcp` を含む）に適用し、Managed OAuth を有効にする
+      （詳細は SPEC「権限・認証」）
+- [ ] 未認証で `/mcp` を叩き、Access が 401 と `WWW-Authenticate` を返すか
 
 ## Phase 3 — 必要になったら
 

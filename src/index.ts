@@ -1,54 +1,43 @@
 /**
  * Worker エントリポイント
  *
- * 入口を2つに分ける:
- *   /mcp  -> エージェント向け。静的 Bearer トークンで保護する
- *   その他 -> 人間向け Web UI。Cloudflare Access を前段に置く
+ * 全体を Cloudflare Access の内側に置く。入口は2つ:
+ *   /mcp  -> エージェント向け。Access のマネージド OAuth で認可する
+ *   その他 -> 人間向け Web UI。Access の対話ログインで守る
  *
- * /mcp に Access を掛けないのは、Claude が Anthropic のクラウド基盤から
- * 接続するためブラウザセッションが無く、Access の対話ログインを
- * 完了できないため。Access は Worker より手前で弾くので、
- * 401 + WWW-Authenticate による準拠フローも塞がれる。
+ * OAuth は Access のマネージド OAuth に任せる。Claude のようなブラウザを持たない
+ * クライアントには Access が 401 + WWW-Authenticate を返し、ディスカバリ・
+ * クライアント登録・ログイン・トークン発行まで Access が受け持つ。
+ * Worker に届くのは Access を通ったリクエストだけで、Access は不透明なトークンを
+ * 本人の情報に解決し、Cf-Access-Jwt-Assertion を付けて転送してくる。
+ *
+ * /mcp ではその JWT を Worker でも検証する（Cloudflare のドキュメントが
+ * MCP サーバーに求めている）。Access の設定ミスで素通りしても閉じるため。
  */
 
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { Hono } from "hono";
+import { verifyAccessJwt } from "./adapters/access-jwt.ts";
 import { createServer } from "./adapters/mcp.ts";
 import { handleScheduled } from "./adapters/scheduled.ts";
 import web from "./adapters/web/routes.tsx";
 
 const app = new Hono<{ Bindings: Env }>();
 
-/** タイミング攻撃を避けるための定数時間比較。 */
-function timingSafeEqual(a: string, b: string): boolean {
-  const ab = new TextEncoder().encode(a);
-  const bb = new TextEncoder().encode(b);
-  // 長さが違っても早期 return しない
-  let diff = ab.length ^ bb.length;
-  const len = Math.max(ab.length, bb.length);
-  for (let i = 0; i < len; i++) {
-    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
-  }
-  return diff === 0;
-}
-
 app.all("/mcp", async (c) => {
-  const expected = c.env.MCP_TOKEN;
-  if (!expected) {
-    console.error("MCP_TOKEN が未設定。wrangler secret put MCP_TOKEN を実行すること");
+  if (!c.env.ACCESS_TEAM_DOMAIN || !c.env.ACCESS_AUD) {
+    console.error("ACCESS_TEAM_DOMAIN / ACCESS_AUD が未設定のため /mcp を閉じている");
     return c.text("Server misconfigured", 500);
   }
 
-  const auth = c.req.header("authorization") ?? "";
-  const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-
-  if (!timingSafeEqual(token, expected)) {
-    // WWW-Authenticate を付けるのは、将来 OAuth へ移る余地を残すため。
-    // 準拠クライアントはこのヘッダを見て再試行の仕方を決める。
-    return new Response("Unauthorized", {
-      status: 401,
-      headers: { "WWW-Authenticate": 'Bearer realm="mcp-rss-reader"' },
-    });
+  const identity = await verifyAccessJwt(c.req.header("cf-access-jwt-assertion"), {
+    teamDomain: c.env.ACCESS_TEAM_DOMAIN,
+    aud: c.env.ACCESS_AUD,
+  });
+  if (!identity) {
+    // ここに来るのは Access を通らなかったリクエストだけ。正規の経路では
+    // Access 自身が 401 + WWW-Authenticate を返すので、Worker は真似しない
+    return c.text("Forbidden", 403);
   }
 
   // ファクトリを渡す。リクエストごとに env を閉じ込めたサーバを作る。
@@ -57,7 +46,7 @@ app.all("/mcp", async (c) => {
   return handler.fetch(c.req.raw);
 });
 
-// 人間向け Web UI。Cloudflare Access を前段に置く前提
+// 人間向け Web UI
 app.route("/", web);
 
 export default {

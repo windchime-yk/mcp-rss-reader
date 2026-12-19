@@ -30,11 +30,14 @@
     },
   ],
   "vars": {
+    // /mcp で Cloudflare Access の JWT を検証するための値。空なら /mcp は閉じる
+    // チームドメイン（xxx.cloudflareaccess.com）: Zero Trust → Settings → Team name and domain
+    "ACCESS_TEAM_DOMAIN": "whyk7760.cloudflareaccess.com",
+    // Access アプリの AUD タグ: Zero Trust → Access controls → Applications → 該当アプリの Edit → Additional settings
+    "ACCESS_AUD": "c3935cfe88a0931a456e77a7760150576c520e31f834d05a09021c4a4f218ac9",
     // 取得間隔（分）。next_fetch_at の基準
     "FETCH_INTERVAL_MIN": "45",
     // 1回の Cron で処理するフィード数。CPU time 次第で調整
     "FEEDS_PER_TICK": "1",
   },
-  // MCP_TOKEN は vars ではなく Secrets に置く:
-  //   wrangler secret put MCP_TOKEN
 }

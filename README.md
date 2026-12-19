@@ -35,9 +35,16 @@ npm install
 npx wrangler d1 create mcp-rss-reader   # UUID を wrangler.jsonc に入れる
 npm run cf-typegen
 npm run db:migrate:local
-npx wrangler secret put MCP_TOKEN
 npm run dev
 ```
+
+## claude.ai から繋ぐ（Access のマネージド OAuth）
+
+1. `wrangler.jsonc` の `ACCESS_TEAM_DOMAIN`（`xxx.cloudflareaccess.com`）と `ACCESS_AUD`（`rss.whyk.dev` の Access アプリの AUD タグ）を埋めてデプロイする
+2. `rss.whyk.dev` の Access アプリで Managed OAuth を有効にし、Allowed redirect URIs に `https://claude.ai/api/mcp/auth_callback` を入れる。`/mcp` 用の別アプリは置かない
+3. claude.ai のコネクタ設定に `https://rss.whyk.dev/mcp` を追加し、「連携させる」を押す → Access でログイン
+
+詳細は `docs/SPEC.md` の「権限・認証」。
 
 ## テスト
 
