@@ -5,8 +5,8 @@
  * 業務ルールはドメインとユースケースが持つので、ここには書かない。
  *
  * この配下は Cloudflare Access の対話ログインを前段に置く前提。
- * /mcp は別アプリに分け、Service Auth ポリシーで守る
- * （対話ログインを掛けると mcp-remote が繋がらない）。
+ * /mcp も同じ Access アプリの内側にあり、マネージド OAuth で認可される
+ * （src/index.ts、docs/SPEC.md「権限・認証」）。
  */
 
 import { Hono } from "hono";

@@ -13,8 +13,8 @@ Phase 2 以降を作り込む前に必ず通すこと。
 - [ ] `npx wrangler d1 create mcp-rss-reader` を実行し、出力された UUID を
       `wrangler.jsonc` の `database_id` に入れる
 - [ ] `npm run cf-typegen` で `worker-configuration.d.ts` を生成する
-      （`Env` 型がこれで埋まる。`FETCH_INTERVAL_MIN` / `FEEDS_PER_TICK` /
-      `DB` が含まれることを確認。secret は使っていないので他に足すものは無い）
+      （`Env` 型がこれで埋まる。`ACCESS_TEAM_DOMAIN` / `ACCESS_AUD` /
+      `FETCH_INTERVAL_MIN` / `FEEDS_PER_TICK` / `DB` が含まれることを確認）
 - [ ] `npm run db:migrate:local` でローカルにスキーマを適用
 - [ ] `npm run typecheck` を通す
 - [ ] `node --experimental-strip-types test-domain.ts` が通る
@@ -65,30 +65,26 @@ MCP ツールと Web UI の主要画面は骨組みに含まれている。
 
 ### MCP クライアントから繋ぐ
 
-- [ ] Claude Desktop のローカル MCP サーバー設定に `mcp-remote` で登録し、
-      全ツールを一通り叩く
+- [ ] Claude Code から接続して全ツールを一通り叩く
+      ```
+      claude mcp add --transport http rss https://rss.whyk.dev/mcp
+      ```
+      （Access のマネージド OAuth でブラウザログインが開く。
+      Access アプリの Allow localhost clients を有効にしておく）
+- [ ] Claude Desktop のローカル MCP サーバー設定を、`mcp-remote` のヘッダ無しに書き換えて繋ぎ直す
+      （#3 のサービストークンのヘッダは不要になる。初回にブラウザで Access ログインが開く）
       ```jsonc
       {
         "mcpServers": {
           "rss": {
             "command": "npx",
-            "args": [
-              "-y", "mcp-remote", "https://rss.whyk.dev/mcp",
-              "--header", "CF-Access-Client-Id: <client-id>",
-              "--header", "CF-Access-Client-Secret: <client-secret>"
-            ]
+            "args": ["-y", "mcp-remote", "https://rss.whyk.dev/mcp"]
           }
         }
       }
       ```
-- [ ] Claude Code からも同じヘッダで接続できるか確認する
-      ```
-      claude mcp add --transport http rss https://rss.whyk.dev/mcp \
-        --header "CF-Access-Client-Id: <client-id>" \
-        --header "CF-Access-Client-Secret: <client-secret>"
-      ```
-      （claude.ai のカスタムコネクタ UI はカスタムヘッダに未対応なので、
-      web / モバイルから直接繋ぐ経路は現状無い）
+- [ ] claude.ai のカスタムコネクタで繋がるか確認する（Issue #5）
+      （失敗の報告がある組み合わせ。繋がらなければ SPEC「権限・認証」の注意を見る）
 - [ ] `mark_read` に `feed_id` だけ渡して、`before_timestamp` 必須のエラーが返るか
 - [ ] `before_timestamp` に `9999-12-31T00:00:00Z` を渡してクランプされるか
 - [ ] スター済みの記事が一括既読で残るか
@@ -115,24 +111,35 @@ MCP ツールと Web UI の主要画面は骨組みに含まれている。
 
 ### 認証
 
-**コードより先にダッシュボード設定を済ませること。** Worker 側の認証は
-撤去済みなので、`/mcp` に Bypass が残ったままデプロイすると全記事が公開される。
+**`/mcp` を Bypass にしてはいけない。** Worker は JWT を検証するが、Access が最初の関門であることに変わりはない。
 
-- [ ] Zero Trust で Service Token を作る（Client Secret は再表示されない）
-- [ ] Web UI のパスに対話ログインの Access を適用する
-- [ ] `rss.whyk.dev/mcp` を独立した Access アプリにし、
-      **Service Auth ポリシー**を載せる（旧構成の Bypass ポリシーは消すこと）
-- [ ] Additional settings で「トークン無しに 401 を返す」を有効にする
-      （既定の 302 だと `mcp-remote` が飲まれる。実測では 403 が返り
-      この設定は効いていないように見えるが、302 でなければ実害は無い）
-- [x] トークン無しで `/mcp` を叩き、**Access が弾くか**（実測 403）
-      200 なら Bypass が残っている。302 なら対話ログインのアプリに
-      飲まれているので、`/mcp` が独立アプリか確認する
-- [x] トークンありで `/mcp` が Worker まで届くか
-      （Bearer 撤去前の確認。`www-authenticate: Bearer realm="mcp-rss-reader"`
-      が返れば Access を通過して Worker が弾いた証拠。この段階での 401 は正常）
-- [ ] Bearer 撤去をデプロイした後、トークンありで `/mcp` が 200 になるか
-- [ ] `/` がトークン無しで 302 になるか（200 なら Access が効いていない）
+**main へのマージで本番に自動デプロイされる（Workers Builds）。この順番で行うこと。**
+#3 の Service Auth 構成からの移行では、デプロイした時点で Claude Desktop（`mcp-remote` + Service Token）が切れる。
+Service Token 経由の JWT には `email` が無く、Worker が 403 で弾くため。
+また `/mcp` の Service Auth アプリが残っている間は claude.ai の OAuth も始まらない。
+デプロイから手順 4 までの間はどちらからも繋がらないので、続けて行う。
+
+1. [ ] `rss.whyk.dev` の Access アプリで Managed OAuth を有効にし、
+       Allowed redirect URIs に `https://claude.ai/api/mcp/auth_callback` を入れる。
+       `mcp-remote` / Claude Code 用に Allow localhost clients も有効にする
+       （詳細は SPEC「権限・認証」）
+2. [ ] マージ前に、Managed OAuth が効いているかをドメインのルートで確かめる
+       （`/mcp` はまだ Service Auth アプリの判定なので `/` で見る）
+       ```
+       curl -sI -X POST https://rss.whyk.dev/   # → 401 + WWW-Authenticate（302 なら効いていない）
+       ```
+3. [ ] マージする（自動でデプロイされる）
+4. [ ] すぐに `rss.whyk.dev/mcp` の Access アプリ（#3 の Service Auth）を削除する。
+       残っていると `/mcp` だけそちらの判定になる
+5. [ ] 未認証で `/mcp` を叩き、Access が 401 と `WWW-Authenticate` を返すか
+       （200 なら Access が効いていない。302 なら Managed OAuth が効いていない）
+6. [ ] Claude Desktop・claude.ai から繋ぎ直す（上の「MCP クライアントから繋ぐ」）
+7. [ ] 両方の接続を確認してから、不要になった Service Token を Zero Trust から削除する。
+       **確認前に消さないこと。** 戻すときに同じトークンを使える
+
+戻し方: PR を revert して main に入れる（自動でデプロイされる）→ `rss.whyk.dev/mcp` の
+Access アプリを作り直し、残しておいた Service Token の Service Auth ポリシーを載せる →
+Claude Desktop の `mcp-remote` に `--header` を戻す。
 
 ## Phase 3 — 必要になったら
 
@@ -171,8 +178,8 @@ MCP ツールと Web UI の主要画面は骨組みに含まれている。
 - **一覧系ツールは本文を返さない**
 - **フィード単位の一括既読は `before_timestamp` 必須**、全体一括は無し
 - **スター済みは未読一覧・未読数から除外**し、一括既読でもスキップする
-- **`/mcp` は Cloudflare Access の Service Auth で守る**。対話ログインの
-  Access を掛けると `mcp-remote` が繋がらない。Bypass にすると無防備になる
+- **`/mcp` は Cloudflare Access のマネージド OAuth で守る**。ドメイン全体を1つの
+  Access アプリに入れ、Worker でも `Cf-Access-Jwt-Assertion` を検証する。Bypass にしない
 - **規則は `src/domain/` に置く**。MCP ツールと Web ハンドラは薄いアダプタに留める。
   上限クランプ・`before_timestamp` の丸め・スター除外を入口ごとに実装しない
 - **`src/domain/` は外部ライブラリに依存させない**。zod は境界に置く。

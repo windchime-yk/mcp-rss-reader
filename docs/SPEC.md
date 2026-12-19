@@ -445,20 +445,50 @@ MCP ツールには含めない。エージェントに購読先を増やさせ�
 
 ## 権限・認証
 
-人間向けの入口とエージェント向けの入口で、同じ Cloudflare Access の別ポリシーを使う。
+ドメイン全体を Cloudflare Access（Zero Trust）の内側に置く。人間もエージェントも Access で本人確認する。
 
-- **Web UI**：Cloudflare Access（Zero Trust）の対話ログイン
-- **`/mcp`**：Cloudflare Access の **Service Token + Service Auth ポリシー**
+- **Web UI**：Access の対話ログイン（ブラウザ）
+- **`/mcp`**：Access の**マネージド OAuth**。Claude のようなブラウザを持たないクライアント向けに、Access 自身が OAuth 2.0 の認可サーバーになる
 
-**Worker 側に認証コードは無い。** 認証は全て Access が Worker より手前で行う。
+### マネージド OAuth を選んだ理由
 
-### 静的 Bearer トークンをやめた経緯
+claude.ai のカスタムコネクタは、未認証の `/mcp` が返す `401` + `WWW-Authenticate` を起点に、メタデータ（RFC 9728 / RFC 8414）→ 動的クライアント登録 → ブラウザでのログイン → トークン発行の順に辿る。どれかが欠けると連携できない（Issue #5: `/authorize` が 404 だった）。
 
-当初は `/mcp` を Access の対象外（Bypass）にし、Worker 内の静的 Bearer トークンで守っていた。理由は「Claude はブラウザセッションを持たないので Access の対話ログインを完了できず、Service Token も claude.ai のリクエストヘッダ認証がベータで `CF-Access-*` が通る保証がない」というものだった。
+経緯:
 
-このうち Cloudflare 側の制約は解消している。Service Auth ポリシーには、トークンが無い／不正なリクエストに **302 ではなく 401 を返す**設定が自己ホスト型アプリの Additional settings にあり、非ブラウザクライアントが 302 に飲まれる問題は起きない。
+1. 当初は `/mcp` を Access の対象外（Bypass）にし、Worker 内の静的 Bearer トークン（`MCP_TOKEN`）で守っていた
+2. 次に `/mcp` を独立した Access アプリにし、**Service Token + Service Auth ポリシー**で守った（#3）。Claude Desktop のローカル MCP 設定から `mcp-remote` に `--header` で `CF-Access-Client-Id` / `CF-Access-Client-Secret` を渡して繋ぐ。ただし claude.ai のカスタムコネクタはカスタムヘッダに対応しておらず、web / モバイルから直接繋ぐ経路が無かった
+3. claude.ai から繋ぐため、Access の**マネージド OAuth**に一本化した（Issue #5）。Service Auth のアプリは削除し、Claude Desktop も `mcp-remote` のヘッダを外して OAuth で繋ぐ
 
-クライアント側は接続経路の選択で回避する。**Claude Desktop のローカル MCP サーバー設定から `mcp-remote` 経由で繋ぐ**ため、`--header` で `CF-Access-Client-Id` / `CF-Access-Client-Secret` を渡せる。claude.ai のカスタムコネクタ UI に依存しない。この前提が崩れる（claude.ai の web / モバイルから直接繋ぎたくなる）場合は、カスタムヘッダ対応が入っていないため別の方式が要る。Access の **Managed OAuth** が候補だが、claude.ai の web / モバイルが接続に失敗する報告があり、採用前に疎通確認が必要。
+Worker 側で OAuth サーバーを持つ案（`@cloudflare/workers-oauth-provider` + KV + 自前の同意画面。Issue #4）も実装したが、次の理由で見送り、マネージド OAuth にした。
+
+- エンドポイント・トークンの保存・同意画面を Access が持つので、Worker は JWT を検証するだけで済む。KV も不要
+- Web UI と同じ Access ポリシーで判定される。認証の入口が1つにまとまり、Access の除外パスを管理しなくてよい
+- Zero Trust の Free プラン（50ユーザーまで無料）で使える。2026-12 時点のドキュメントにプラン制限の記載は無い
+
+**注意: claude.ai の web / モバイルとマネージド OAuth の組み合わせで接続に失敗する報告がある**（#3 の調査時点）。疎通が取れなかった場合、`/mcp` に繋がる経路が無くなる。その場合は #3 の Service Auth 構成（Claude Desktop + `mcp-remote` + サービストークン）に戻すのが最短。Worker の JWT 検証はサービストークンの JWT（`email` が無く `common_name` が入る）を通さないので、戻すときはそこも直す。
+
+Access はクライアントの不透明なトークンを本人の情報に解決し、ブラウザでログインしたときと同じ `Cf-Access-Jwt-Assertion` を付けて Worker に転送する。
+
+### Access の設定
+
+この設定はリポジトリに残らない。
+
+- `rss.whyk.dev` の Access アプリ1つでドメイン全体（`/mcp` を含む）を守る。`/mcp` 用の Bypass や Service Auth のアプリは置かない（より具体的なパスのアプリが優先されるため、残っていると `/mcp` だけそちらの判定になる）
+- そのアプリの **Advanced settings** で **Managed OAuth** を有効にする
+- **Allowed redirect URIs** に Claude のコールバック `https://claude.ai/api/mcp/auth_callback` を入れる。Claude Code から繋ぐ場合は **Allow localhost clients** も有効にする
+- **Access token lifetime** は短く（既定 15 分）、**Grant session duration** は長め（1〜2 週間）にする。アクセストークンが切れるたびに Access がポリシーを評価し直す
+
+疎通で確かめる。
+
+```bash
+curl -sI -X POST https://rss.whyk.dev/mcp # → 401 + WWW-Authenticate（Access が返す。OAuth のディスカバリ先を指す）
+curl -sI -X POST https://rss.whyk.dev/    # → 同じく 401（ブラウザで開けば Access のログイン画面へ飛ぶ）
+```
+
+`/mcp` や `/` が 200 なら Access が効いていない（Worker が JWT を検証するので実際には 403 になるが、Access を見直すこと）。302 なら Managed OAuth が効いていない。
+
+見分け方として、Access が返す応答には `cf-access-domain` / `cf-access-aud` ヘッダが付き、Worker まで届いていないことが分かる。Worker が返した応答にはこれらが付かない。
 
 ### 実装要件
 
@@ -469,39 +499,12 @@ MCP ツールには含めない。エージェントに購読先を増やさせ�
 "routes": [{ "pattern": "rss.whyk.dev", "custom_domain": true }],
 ```
 
-**`/mcp` に Service Auth ポリシーを置く。** 入口をカスタムドメインに一本化した結果、`/mcp` もそのドメイン配下になる。ドメイン全体に対話ログインの Access を掛けると `mcp-remote` が繋がらないので、`rss.whyk.dev/mcp` を独立した Access アプリにし、Service Auth ポリシーを載せる。より具体的なパスのアプリが優先される。
+**`/mcp` では `Cf-Access-Jwt-Assertion` を Worker でも検証する**（`src/adapters/access-jwt.ts`、設定は `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD`）。Cloudflare のドキュメントが、マネージド OAuth の背後にある MCP サーバーに求めている。Access の設定を誤って `/mcp` を素通りさせても閉じる。署名・`iss`（チームドメイン）・`aud`（Access アプリの AUD タグ）・`exp`/`nbf` を確かめる。`Cf-Access-Authenticated-User-Email` ヘッダは Access を通らない経路では誰でも付けられるので根拠にしない。設定が空なら `/mcp` は 500 を返す。
 
-1. Zero Trust ダッシュボードで Service Token を作る（Client ID / Client Secret が出る。Secret は再表示されない）
-2. `rss.whyk.dev/mcp` の Access アプリに、その Service Token に一致する **Service Auth** ポリシーを追加する
-3. Additional settings で **401 を返す**設定を有効にする（既定の 302 だと非ブラウザクライアントが飲まれる）。なお実測では未認証時に 403 が返っており、この設定は効いていないように見える。**302 でなければ実害は無い**ので追っていない
+**Web UI では JWT を検証しない。** 入口をカスタムドメインに固定した時点で経路は1本になるため、JWT 検証はダッシュボード設定の事故に対する保険にとどまる。単一ユーザーで設定を触るのも本人だけという前提では割に合わないと判断した。ドメインを増やす、あるいは他人に設定を任せる場合は、`/mcp` と同じ検証を入れること。
 
-**`/mcp` を Bypass にしてはいけない。** 旧構成の名残で Bypass ポリシーが残っていると、Worker 側に認証が無くなった今、全記事が誰でも読み書きできる状態になる。コード変更より先にこの入れ替えを済ませること。
-
-この設定はリポジトリに残らないため、疎通で確かめる。
-
-```bash
-curl -sI https://rss.whyk.dev/            # → 302（Access のログインへ）
-curl -sI -X POST https://rss.whyk.dev/mcp # → 403（Access が拒否。トークン未提示）
-
-# トークンを付けると通る
-curl -sI -X POST https://rss.whyk.dev/mcp \
-  -H "CF-Access-Client-Id: <client-id>" \
-  -H "CF-Access-Client-Secret: <client-secret>"
-```
-
-`/` が 200 なら Access が効いていない。**`/mcp` がトークン無しで 200 を返したら Bypass が残っている**（最も危険な誤設定なので最優先で見る）。302 が返る場合は対話ログインのアプリに飲まれているので、`/mcp` が独立したアプリになっているか確認する。
-
-見分け方として、Access が返す応答には `cf-access-domain` / `cf-access-aud` ヘッダが付き、Worker まで届いていないことが分かる。逆に Worker が返した応答にはこれらが付かない。
-
-通過したリクエストには `Cf-Access-Jwt-Assertion` が乗る。Service Token 経由なら `sub` が空で `common_name` が `<token-id>.access` になっており、対話ログイン（`email` が入る）と区別できる。
-
-**Worker 側で `Cf-Access-Jwt-Assertion` は検証しない。** 入口をカスタムドメインに固定した時点で経路は1本になるため、JWT 検証はダッシュボード設定の事故に対する保険にとどまる。単一ユーザーで設定を触るのも本人だけという前提では割に合わないと判断した。
-
-ただし Bearer トークンを外した今、**この判断のコストは上がっている**。以前は Access の設定を間違えても Worker のトークン照合が最後の関門として残っていたが、現在は残らない。ドメインを増やす、他人に設定を任せる、あるいは誤設定を一度でも踏んだ場合は、JWKS（`{team}.cloudflareaccess.com/cdn-cgi/access/certs`）+ `aud` 固定 + Service Token の `common_name` 確認を Worker に入れること。
-
-- Worker 側に認証コードもシークレットも持たない。`wrangler secret` の設定は不要
-- 単一ユーザー前提のため、ロール分岐・他者リソースアクセス制御は設けない。認可は Service Token の有無のみで、権限昇格の経路は存在しない
-- 接続は `mcp-remote` の `--header` 経由。claude.ai のカスタムヘッダ対応（未実装）に依存しない
+- 単一ユーザー前提のため、ロール分岐・他者リソースアクセス制御は設けない。認可は Access のポリシーを通ったかどうかのみ
+- 静的 Bearer トークン（`MCP_TOKEN`）は廃止した。`/mcp` も Access の内側にあるので、トークンが Worker に届く前に Access で止まる。Claude Code もマネージド OAuth で繋ぐ
 
 ---
 
@@ -515,7 +518,6 @@ curl -sI -X POST https://rss.whyk.dev/mcp \
 
 ### 未確認
 
-- **claude.ai のリクエストヘッダ認証ベータ**：利用可否。使えない場合は Claude Code 経由が主な接続手段になる
 - **他フィードの `ETag` 対応状況**：Cloudflare Blog は ETag を返さなかった。同様のフィードが多いなら `Last-Modified` が主経路になる
 - **D1 batch の各文がクエリ数にカウントされるか**：1回の Worker 実行あたり無料プランは50クエリ。カウントされる場合、1回のインポート上限は約550行になる
 
@@ -566,6 +568,6 @@ return handler.fetch(request);
 - **戻り値は `.fetch(Request)` を持つオブジェクト**で、関数そのものではない。Web 標準の face なので `ExecutionContext` を渡す必要がなく、hono と workers-types の `ExecutionContext` 型のズレも問題にならない
 - **`agents` は使わない**（上記「構成」参照）
 
-`McpAgent` は非推奨かつ機能凍結、SSE も非推奨。新規はステートレスな Streamable HTTP ハンドラを使う。Hono に載せる場合は `/mcp` ルートで `c.req.raw` を渡すだけでよい。認証は Cloudflare Access が手前で済ませるので、前段に挟むものは無い。
+`McpAgent` は非推奨かつ機能凍結、SSE も非推奨。新規はステートレスな Streamable HTTP ハンドラを使う。このリポジトリでは Hono の `/mcp` ルートで Access の JWT を検証してから `c.req.raw` を渡している。
 
-Secrets は使っていないため、`Env` は `wrangler types` の生成結果だけで足りる。宣言マージ用の `src/env.d.ts` は不要になったので削除した。secret を足す場合は同じ形のファイルを作り直すこと（`wrangler.jsonc` に現れない値は生成物に載らない）。
+Secrets は `wrangler.jsonc` に現れないため、`wrangler types` が生成する `Env` に載らない。使うときは `src/env.d.ts` を作って宣言マージで補う（現在は Secrets を使っていない）。
