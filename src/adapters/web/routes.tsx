@@ -407,14 +407,17 @@ web.post("/feeds", async (c) => {
 // クライアントの fetch から呼ぶ。ページ遷移させないための最小 API。
 
 web.post("/api/articles/:id/read", async (c) => {
-  const r = await reading.markRead(readingDeps(c.env), [c.req.param("id")]);
+  const d = readingDeps(c.env);
+  const r = await reading.markRead(d, [c.req.param("id")]);
   if (r.notFound.length > 0) return c.text("Not found", 404);
-  return c.body(null, 204);
+  return c.json({ unread: await reading.countUnread(d) });
 });
 
 web.post("/api/articles/:id/star", async (c) => {
-  const r = await reading.toggleStar(readingDeps(c.env), c.req.param("id"));
-  return r.found ? c.json(r) : c.text("Not found", 404);
+  const d = readingDeps(c.env);
+  const r = await reading.toggleStar(d, c.req.param("id"));
+  if (!r.found) return c.text("Not found", 404);
+  return c.json({ starred: r.starred, unread: await reading.countUnread(d) });
 });
 
 web.post("/api/feeds/:id/read-all", async (c) => {

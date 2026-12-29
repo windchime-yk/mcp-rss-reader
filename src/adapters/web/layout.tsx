@@ -11,6 +11,7 @@
  */
 
 import type { FC, PropsWithChildren } from "hono/jsx";
+import { CLIENT } from "./client.ts";
 
 const CSS = `
 :root {
@@ -118,6 +119,9 @@ form.add-feed .note {
   .row.leaving { transition: none; }
 }
 
+/* スター一覧で★を外した行。取り消せるよう、ボタンは薄くしない */
+.row.unstarred .row-title, .row.unstarred .row-meta { opacity: 0.45; }
+
 .empty { padding: 48px 0; color: var(--muted); }
 .empty p { margin: 0 0 8px; }
 
@@ -149,51 +153,6 @@ table.feeds th, table.feeds td {
 table.feeds th { font-size: 12px; font-weight: 560; color: var(--muted); }
 table.feeds td.num { font-family: var(--mono); text-align: right; }
 table.feeds tr.off td { color: var(--muted); }
-`;
-
-const CLIENT = `
-// 既読/スターのトグル。ページ遷移させない。
-document.addEventListener("click", async (ev) => {
-  const btn = ev.target.closest("button[data-act]");
-  if (!btn) return;
-  const row = btn.closest(".row");
-  const id = btn.dataset.id;
-  const act = btn.dataset.act;
-  btn.disabled = true;
-  try {
-    const res = await fetch("/api/articles/" + id + "/" + act, { method: "POST" });
-    if (!res.ok) throw new Error(await res.text());
-    if (act === "read" && row) {
-      // 高さを固定してから畳む（auto からは遷移できない）
-      row.style.height = row.offsetHeight + "px";
-      requestAnimationFrame(() => row.classList.add("leaving"));
-      row.addEventListener("transitionend", () => row.remove(), { once: true });
-      setTimeout(() => row.remove(), 400);
-      bumpCount(-1);
-    } else if (act === "star") {
-      const on = btn.getAttribute("aria-pressed") !== "true";
-      btn.setAttribute("aria-pressed", String(on));
-      // スター済みは未読から外れる仕様なので、未読一覧では行も消す
-      if (on && row && document.body.dataset.view === "unread") {
-        row.style.height = row.offsetHeight + "px";
-        requestAnimationFrame(() => row.classList.add("leaving"));
-        setTimeout(() => row.remove(), 400);
-        bumpCount(-1);
-      }
-    }
-  } catch (e) {
-    btn.disabled = false;
-    alert("更新できませんでした: " + e.message);
-  }
-});
-
-function bumpCount(delta) {
-  const el = document.querySelector("[data-unread-count]");
-  if (!el) return;
-  const n = Math.max(0, Number(el.dataset.unreadCount) + delta);
-  el.dataset.unreadCount = String(n);
-  el.textContent = n + " unread";
-}
 `;
 
 export const Layout: FC<
