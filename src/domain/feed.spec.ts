@@ -214,6 +214,7 @@ describe("assessHealth", () => {
   it("一度も成功していなければ stale", () => {
     const h = assessHealth([feed({ lastSuccessAt: null })], NOW);
     expect(h.status).toBe("stale");
+    expect(h.note).toBe("どのフィードも一度も取得に成功していない。取得が止まっている可能性がある");
   });
 
   it("フィードが無ければ ok（stale ではない）", () => {

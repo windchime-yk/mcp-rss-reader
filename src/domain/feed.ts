@@ -199,7 +199,7 @@ export function assessHealth(feeds: readonly Feed[], now: Date): Health {
   return {
     status: stale ? "stale" : disabled.length > 0 ? "degraded" : "ok",
     note: stale
-      ? `全フィードの最終取得が${hours === null ? "不明" : hours.toFixed(1) + "時間"}前。取得が止まっている可能性がある`
+      ? `${hours === null ? "どのフィードも一度も取得に成功していない" : `全フィードの最終取得が${hours.toFixed(1)}時間前`}。取得が止まっている可能性がある`
       : undefined,
     hoursSinceLastSuccess: hours === null ? null : Number(hours.toFixed(1)),
     disabled,
