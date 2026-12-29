@@ -29,7 +29,7 @@ infra/      実装。SQL と HTTP はここにだけ置く
 adapters/   入口。呼ぶだけ
   mcp.ts / scheduled.ts
   access-jwt.ts  /mcp で Cloudflare Access の JWT を検証する
-  web/routes.tsx / web/layout.tsx / web/no-store-html.ts / web/favicon.ts
+  web/routes.tsx / web/layout.tsx / web/client.ts / web/no-store-html.ts / web/favicon.ts
 lib/        パーサ・文字コード判定
 ```
 
@@ -387,8 +387,8 @@ UPDATE articles
 
 | メソッド・パス | 内容 |
 |---|---|
-| `POST /api/articles/:id/read` | 既読にする |
-| `POST /api/articles/:id/star` | スターをトグルする |
+| `POST /api/articles/:id/read` | 既読にする。操作後の未読数を `{ unread }` で返す |
+| `POST /api/articles/:id/star` | スターをトグルする。操作後の状態と未読数を `{ starred, unread }` で返す |
 | `POST /api/feeds/:id/read-all?before=` | フィード単位の一括既読。`before` は必須 |
 
 ### 購読の追加
@@ -410,6 +410,8 @@ MCP ツールには含めない。エージェントに購読先を増やさせ�
 - **既読にすると行がその場で畳まれて消える。** 一覧が目に見えて減ることがこの道具の本質なので、動きはここに一点だけ置く。`prefers-reduced-motion` を尊重する
 - **HTML はブラウザに保存させない（`Cache-Control: no-store`）。** 既読／スターのトグルは DOM を書き換えるだけなので、保存を許すとブラウザバックで操作前の一覧と未読数が出る。`no-cache` は履歴の移動では再検証されず、効かない
 - **スターを付けると未読一覧からも消える。** MCP 側と同じ「未読 = `read_at IS NULL AND starred_at IS NULL`」の定義に従う
+- **スター一覧で★を外しても、行はすぐ消さずに薄くする。** 押し直せばその場で戻せる。既読済みの記事は★を外すと未読一覧にも出ず、押し間違えると検索で探し直すことになるため。次に開いたときには消える
+- **ヘッダの未読数は画面側で計算しない。** 更新 API が返した値を出す。★を外して未読に戻るかは既読済みかどうかで決まり、画面側では分からない
 - **異常時の通知を未読一覧の先頭に出す。** 受動監視の弱点は「聞かないと気づかない」ことなので、閲覧のたびに目に入る場所へ置く
 - **本文は sanitize していない。** 単一ユーザーかつ購読先を自分で選んでいる前提。不特定のフィードを扱うようになったら入れること
 - ダークモードは `prefers-color-scheme` で切り替える

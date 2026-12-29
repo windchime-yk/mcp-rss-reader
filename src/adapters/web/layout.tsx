@@ -11,6 +11,7 @@
  */
 
 import type { FC, PropsWithChildren } from "hono/jsx";
+import { CLIENT } from "./client.ts";
 
 const CSS = `
 :root {
@@ -152,56 +153,6 @@ table.feeds th, table.feeds td {
 table.feeds th { font-size: 12px; font-weight: 560; color: var(--muted); }
 table.feeds td.num { font-family: var(--mono); text-align: right; }
 table.feeds tr.off td { color: var(--muted); }
-`;
-
-const CLIENT = `
-// 既読/スターのトグル。ページ遷移させない。
-document.addEventListener("click", async (ev) => {
-  const btn = ev.target.closest("button[data-act]");
-  if (!btn) return;
-  const row = btn.closest(".row");
-  const id = btn.dataset.id;
-  const act = btn.dataset.act;
-  btn.disabled = true;
-  try {
-    const res = await fetch("/api/articles/" + id + "/" + act, { method: "POST" });
-    if (!res.ok) throw new Error(await res.text());
-    const result = await res.json();
-    showUnread(result.unread);
-    if (act === "read" && row) {
-      // 高さを固定してから畳む（auto からは遷移できない）
-      row.style.height = row.offsetHeight + "px";
-      requestAnimationFrame(() => row.classList.add("leaving"));
-      row.addEventListener("transitionend", () => row.remove(), { once: true });
-      setTimeout(() => row.remove(), 400);
-    } else if (act === "star") {
-      const on = result.starred;
-      btn.setAttribute("aria-pressed", String(on));
-      // スター済みは未読から外れる仕様なので、未読一覧では行も消す
-      if (on && row && document.body.dataset.view === "unread") {
-        row.style.height = row.offsetHeight + "px";
-        requestAnimationFrame(() => row.classList.add("leaving"));
-        setTimeout(() => row.remove(), 400);
-      } else {
-        // スター一覧では消さずに薄くする。押し直せば戻せる
-        if (row && document.body.dataset.view === "starred") {
-          row.classList.toggle("unstarred", !on);
-        }
-        btn.disabled = false;
-      }
-    }
-  } catch (e) {
-    btn.disabled = false;
-    alert("更新できませんでした: " + e.message);
-  }
-});
-
-function showUnread(n) {
-  const el = document.querySelector("[data-unread-count]");
-  if (!el) return;
-  el.dataset.unreadCount = String(n);
-  el.textContent = n + " unread";
-}
 `;
 
 export const Layout: FC<
