@@ -45,3 +45,6 @@ seed/local.sql
 
 # Claude Code のローカル設定（共有する設定はコミットする）
 .claude/settings.local.json
+
+# ミューテーションテスト（mutator）の判定結果のキャッシュとレポート
+.mutator/
