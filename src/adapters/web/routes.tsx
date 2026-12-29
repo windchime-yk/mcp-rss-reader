@@ -24,6 +24,13 @@ import { readingDeps, subscribeDeps } from "../../infra/container.ts";
 
 const web = new Hono<{ Bindings: Env }>();
 
+web.use(async (c, next) => {
+  await next();
+  if (c.res.headers.get("content-type")?.includes("text/html")) {
+    c.res.headers.set("cache-control", "no-store");
+  }
+});
+
 /**
  * 例外の受け皿。
  *
