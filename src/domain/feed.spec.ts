@@ -18,6 +18,11 @@ function afterMinutes(minutes: number): string {
   return new Date(NOW.getTime() + minutes * MINUTE).toISOString();
 }
 
+/** NOW から n 時間前。最終成功の時刻の組み立て用 */
+function hoursAgo(hours: number): Instant {
+  return Instant.from(new Date(NOW.getTime() - hours * 60 * MINUTE));
+}
+
 function feed(over: Partial<Feed> = {}): Feed {
   return {
     id: FeedId.from("01KZJJ4F00FEED000000000001"),
@@ -61,6 +66,11 @@ describe("nextFeedState", () => {
     });
   });
 
+  it("成功は無効化として報告しない", () => {
+    const r = nextFeedState(feed(), { kind: "notModified" }, NOW);
+    expect(r.justDisabled).toBe(false);
+  });
+
   describe("失敗の重み", () => {
     it("404 は恒久的なので重みは3。ただし即座には無効化しない", () => {
       const r = nextFeedState(feed(), { kind: "httpError", status: 404 }, NOW);
@@ -93,6 +103,11 @@ describe("nextFeedState", () => {
       expect(r.disabledAt?.value).toBe(NOW.toISOString());
       expect(r.justDisabled).toBe(true);
       expect(r.nextFetchAt.value).toBe(afterMinutes(7 * 24 * 60));
+    });
+
+    it("閾値に届かない失敗では、無効化した時刻を付けない", () => {
+      const r = nextFeedState(feed(), { kind: "httpError", status: 503 }, NOW);
+      expect(r.disabledAt).toBeNull();
     });
 
     it("既に無効なら justDisabled は false で、最初に無効化した時刻を保持", () => {
@@ -199,6 +214,7 @@ describe("assessHealth", () => {
   it("一度も成功していなければ stale", () => {
     const h = assessHealth([feed({ lastSuccessAt: null })], NOW);
     expect(h.status).toBe("stale");
+    expect(h.note).toBe("どのフィードも一度も取得に成功していない。取得が止まっている可能性がある");
   });
 
   it("フィードが無ければ ok（stale ではない）", () => {
@@ -210,6 +226,40 @@ describe("assessHealth", () => {
     const h = assessHealth([feed({ consecutiveFailures: 2 })], NOW);
     expect(h.failing).toHaveLength(1);
     expect(h.status).toBe("ok");
+  });
+
+  it("failing に入るのは、有効で失敗が続いているフィードだけ", () => {
+    const failing = feed({ consecutiveFailures: 1 });
+    const disabled = feed({ enabled: false, consecutiveFailures: 12 });
+    const h = assessHealth([feed(), failing, disabled], NOW);
+    expect(h.failing).toEqual([failing]);
+  });
+
+  it("最終成功は、並び順によらず最も新しいものを使う", () => {
+    const newer = feed({ lastSuccessAt: hoursAgo(1) });
+    const older = feed({ lastSuccessAt: hoursAgo(10) });
+    expect(assessHealth([newer, older], NOW).hoursSinceLastSuccess).toBe(1);
+    expect(assessHealth([older, newer], NOW).hoursSinceLastSuccess).toBe(1);
+  });
+
+  it("一度も成功していないフィードが混ざっていても、ほかのフィードから判定する", () => {
+    const h = assessHealth(
+      [feed({ lastSuccessAt: hoursAgo(1) }), feed({ lastSuccessAt: null })],
+      NOW,
+    );
+    expect(h.hoursSinceLastSuccess).toBe(1);
+    expect(h.status).toBe("ok");
+  });
+
+  it("最終成功がちょうど6時間前なら、まだ stale にせず note も付けない", () => {
+    const h = assessHealth([feed({ lastSuccessAt: hoursAgo(6) })], NOW);
+    expect(h.status).toBe("ok");
+    expect(h.note).toBeUndefined();
+  });
+
+  it("stale の note に、最終取得からの経過時間を入れる", () => {
+    const h = assessHealth([feed({ lastSuccessAt: hoursAgo(12) })], NOW);
+    expect(h.note).toBe("全フィードの最終取得が12.0時間前。取得が止まっている可能性がある");
   });
 });
 

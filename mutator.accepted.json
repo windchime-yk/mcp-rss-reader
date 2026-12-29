@@ -27,6 +27,10 @@
     "reason": "equivalent: オブジェクト以外が通っても、null は直後の検査で、ほかは alg か iss の検査で弾かれ、結果は同じ null になる",
     "where": "src/adapters/access-jwt.ts:51:10 typeof v === \"object\" && v !== null -> true"
   },
+  "2btvgh6v9is": {
+    "reason": "equivalent: 失敗したときにしか呼ばれないので、この分岐には来ない",
+    "where": "src/domain/feed.ts:111:14 \"\" -> \"Stryker was here!\""
+  },
   "2dk2ze20gtn": {
     "reason": "equivalent: 部分が3つあることを確かめた後なので、既定値は使われない",
     "where": "src/adapters/access-jwt.ts:77:22 \"\" -> \"Stryker was here!\""
