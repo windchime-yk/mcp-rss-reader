@@ -143,7 +143,7 @@ pnpm dev
 | ログ（Workers Logs） | `pnpm tail` |
 | 本番の D1 に SQL を流す | `pnpm db:console "SELECT ..."` |
 
-PR と main への push では、GitHub Actions が `pnpm check`・`pnpm build`・デプロイの dry-run を実行する。ミューテーションテストは別のワークフローで動き、生き残った変異があっても失敗にはしない。
+PR と main への push では、GitHub Actions が `pnpm check`・`pnpm build`・デプロイの dry-run を実行する。ミューテーションテストは別のワークフローで動く。失敗にするのは、`mutator.config.ts` の `critical` に指定したファイルに検出できない変異があるときだけ。
 
 ## ライセンス
 

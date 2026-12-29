@@ -101,6 +101,19 @@ describe("verifyAccessJwt", () => {
     }
   });
 
+  it("途中に https:// や / が挟まった teamDomain は、正しいホストに読み替えずに弾く", async () => {
+    // 設定が壊れているときは閉じる側に倒す。余分な文字を取り除いて通してはいけない
+    const t = await sign(valid());
+    for (const teamDomain of ["team.https://cloudflareaccess.com", "team./cloudflareaccess.com"]) {
+      const r = await verifyAccessJwt(
+        t,
+        { teamDomain, aud: AUD },
+        { now: NOW, fetchJwks: () => Promise.resolve(jwks) },
+      );
+      expect(r).toBeNull();
+    }
+  });
+
   it("aud が文字列でも受け付ける", async () => {
     expect(await verify(await sign({ ...valid(), aud: AUD }))).not.toBeNull();
   });
