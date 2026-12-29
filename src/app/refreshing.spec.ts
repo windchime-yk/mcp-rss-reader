@@ -73,11 +73,6 @@ function updated(articles: NewArticle[]): FetchedFeed {
       skipped: 0,
       stoppedEarly: false,
       isAtom: false,
-      fetchMs: 12.5,
-      decodeMs: 0.1,
-      parseMs: 0.2,
-      stripMs: 0.3,
-      cpuMs: 0.6,
     },
   };
 }
@@ -216,15 +211,17 @@ describe("報告の中身", () => {
     expect(r?.outcome).toBe("updated");
     expect(r?.newItems).toBe(2);
     expect(r?.feedUrl).toBe("https://example.com/feed.xml");
-    expect(r?.diagnostics).toBeDefined();
+    expect(r?.error).toBeNull();
+    expect(r?.diagnostics).toMatchObject({ encoding: "utf-8", scanned: 2, skipped: 0 });
   });
 
-  it("失敗時は件数0で診断を載せない", async () => {
+  it("失敗時は件数0で、理由を載せて診断は載せない", async () => {
     const { deps } = setup({ kind: "httpError", status: 503 });
     const [r] = await refreshDueFeeds(deps, 1);
 
     expect(r?.outcome).toBe("httpError");
     expect(r?.newItems).toBe(0);
+    expect(r?.error).toBe("HTTP 503");
     expect(r?.diagnostics).toBeUndefined();
   });
 
@@ -307,28 +304,3 @@ describe("保存の失敗", () => {
     await expect(refreshDueFeeds({ ...deps, feeds }, 1)).rejects.toBe(failure);
   });
 });
-
-describe("計測の分離", () => {
-  // 受信待ちと CPU を混ぜると「予算内か」を判断できなくなる。
-  // 327KB のフィードで fetchMs が 492ms になった実例がある
-  it("fetchMs は cpuMs に含めない", () => {
-    const d = updated([]).kind === "updated" ? diagnosticsOf(updated([])) : null;
-    expect(d).not.toBeNull();
-    expect(d?.cpuMs).toBeLessThan(d!.fetchMs);
-  });
-
-  it("cpuMs は decode + parse + strip の合計", () => {
-    const d = diagnosticsOf(updated([]));
-    expect(d?.cpuMs).toBeCloseTo((d?.decodeMs ?? 0) + (d?.parseMs ?? 0) + (d?.stripMs ?? 0), 5);
-  });
-
-  it("報告にはそのまま載る", async () => {
-    const { deps } = setup(updated([newArticle("g1")]));
-    const [r] = await refreshDueFeeds(deps, 1);
-    expect(r?.diagnostics).toMatchObject({ fetchMs: 12.5, cpuMs: 0.6, stripMs: 0.3 });
-  });
-});
-
-function diagnosticsOf(f: FetchedFeed) {
-  return f.kind === "updated" ? f.diagnostics : null;
-}

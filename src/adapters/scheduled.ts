@@ -1,23 +1,29 @@
 /**
  * Cron アダプタ
  *
- * ユースケースを呼んで、結果をログに出すだけ。
+ * ユースケースを呼んで、見るべき結果だけをログに出す。
  * 取得の順序も失敗ポリシーもここには無い（app/refreshing.ts と domain/feed.ts）。
  *
- * ログは計測用。見るべきは diagnostics.cpuMs（decode + parse + strip）で、
- * これが無料プランの上限 10ms に対する消費になる。
- * fetchMs は本文の受信待ちなので CPU time には含まれない。
- * 327KB のフィードで fetchMs が 492ms になった実例があるが、
- * これは CPU の問題ではない。混同すると判断を誤る。
- *
- * 計測が済んだら削るか、レベルを下げること。
+ * 所要時間は出さない。本番の Workers では計算中に時計が進まず、
+ * 自分で測ると常に 0 になる。CPU time は Workers Logs の
+ * cpuTimeMs で見る（docs/SPEC.md「CPU time の実測」）。
  */
 
-import { refreshDueFeeds } from "../app/refreshing.ts";
+import { refreshDueFeeds, type RefreshReport } from "../app/refreshing.ts";
 import { refreshDeps } from "../infra/container.ts";
 
-/** CPU time の上限（無料プランの Cron）。超えたら本番では落とされる */
-const CPU_BUDGET_MS = 10;
+/**
+ * 結果をどのレベルで残すか。null なら残さない。
+ *
+ * 大半の取得は「変更なし」か「新着ゼロ」で、毎回出すと
+ * 見るべき行が埋もれる。
+ */
+export function logLevelOf(r: RefreshReport): "warn" | "info" | null {
+  if (r.error !== null) return "warn";
+  // 取得は成功扱いでも、文字化けか取りこぼしの疑いがある
+  if (r.diagnostics?.encodingFellBack || (r.diagnostics?.skipped ?? 0) > 0) return "warn";
+  return r.newItems > 0 ? "info" : null;
+}
 
 export async function handleScheduled(env: Env): Promise<void> {
   const perTick = Number(env.FEEDS_PER_TICK ?? "1");
@@ -36,16 +42,11 @@ export async function handleScheduled(env: Env): Promise<void> {
     throw e;
   }
 
-  // 対象なしの空振りは何も出さない。大半の起動はこれ
   for (const r of reports) {
-    console.log(JSON.stringify(r));
+    const level = logLevelOf(r);
+    if (level !== null) console[level](JSON.stringify(r));
     if (r.justDisabled) {
       console.warn(`フィードを無効化しました: ${r.feedUrl}`);
-    }
-    // 本番では落とされる水準。ローカルは上限が効かないので気付けない
-    const cpuMs = r.diagnostics?.cpuMs;
-    if (typeof cpuMs === "number" && cpuMs > CPU_BUDGET_MS) {
-      console.warn(`CPU time が予算を超えました: ${cpuMs}ms > ${CPU_BUDGET_MS}ms（${r.feedUrl}）`);
     }
   }
 }

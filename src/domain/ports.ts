@@ -99,6 +99,24 @@ export interface FeedRepository {
   saveStateChange(feedId: FeedId, change: FeedStateChange): Promise<void>;
 }
 
+/**
+ * 取り込みの様子。ログに出して、黙って壊れている取得に気付くために使う。
+ *
+ * 所要時間は載せない。本番の Workers では計算中に時計が進まず、
+ * 常に 0 になるため（docs/SPEC.md「CPU time の実測」）。
+ */
+export interface FetchDiagnostics {
+  readonly bytes: number;
+  readonly encoding: string;
+  /** 指定された文字コードが未対応で UTF-8 として読んだか。文字化けの疑い */
+  readonly encodingFellBack: boolean;
+  readonly scanned: number;
+  /** URL が取れず捨てた記事の数 */
+  readonly skipped: number;
+  readonly stoppedEarly: boolean;
+  readonly isAtom: boolean;
+}
+
 /** 取得とパースの結果。infra 層が HTTP と文字コードとパーサを隠す。 */
 export type FetchedFeed =
   | {
@@ -106,33 +124,7 @@ export type FetchedFeed =
       etag: string | null;
       lastModified: string | null;
       articles: NewArticle[];
-      /**
-       * 計測とログ用。
-       *
-       * CPU time が予算（無料プランの Cron で 10ms）に収まっているかを
-       * 見るのが目的なので、**待ち時間と CPU を混ぜない**。
-       * fetchMs は本文の受信待ちで CPU time には含まれない。
-       * cpuMs（= decode + parse + strip）が予算と比べるべき数値。
-       */
-      diagnostics: {
-        bytes: number;
-        encoding: string;
-        encodingFellBack: boolean;
-        scanned: number;
-        skipped: number;
-        stoppedEarly: boolean;
-        isAtom: boolean;
-        /** 本文の受信待ち。CPU time には含まれない */
-        fetchMs: number;
-        /** 文字コード判定とデコード */
-        decodeMs: number;
-        /** XML の走査 */
-        parseMs: number;
-        /** 本文からタグを剥がして body_text を作る */
-        stripMs: number;
-        /** 上3つの合計。予算と比べるのはこれ */
-        cpuMs: number;
-      };
+      diagnostics: FetchDiagnostics;
     }
   | { kind: "notModified" }
   | { kind: "httpError"; status: number }
