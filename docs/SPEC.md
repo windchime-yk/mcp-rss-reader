@@ -29,7 +29,7 @@ infra/      実装。SQL と HTTP はここにだけ置く
 adapters/   入口。呼ぶだけ
   mcp.ts / scheduled.ts
   access-jwt.ts  /mcp で Cloudflare Access の JWT を検証する
-  web/routes.tsx / web/layout.tsx / web/favicon.ts
+  web/routes.tsx / web/layout.tsx / web/no-store-html.ts / web/favicon.ts
 lib/        パーサ・文字コード判定
 ```
 
@@ -408,6 +408,7 @@ MCP ツールには含めない。エージェントに購読先を増やさせ�
 
 - **Web フォントを読み込まない。** Worker が静的配信を持たない構成なので、依存とリクエストを増やさない。本文は system stack、メタ情報（時刻・フィード名・件数）は等幅で役割を分ける
 - **既読にすると行がその場で畳まれて消える。** 一覧が目に見えて減ることがこの道具の本質なので、動きはここに一点だけ置く。`prefers-reduced-motion` を尊重する
+- **HTML はブラウザに保存させない（`Cache-Control: no-store`）。** 既読／スターのトグルは DOM を書き換えるだけなので、保存を許すとブラウザバックで操作前の一覧と未読数が出る。`no-cache` は履歴の移動では再検証されず、効かない
 - **スターを付けると未読一覧からも消える。** MCP 側と同じ「未読 = `read_at IS NULL AND starred_at IS NULL`」の定義に従う
 - **異常時の通知を未読一覧の先頭に出す。** 受動監視の弱点は「聞かないと気づかない」ことなので、閲覧のたびに目に入る場所へ置く
 - **本文は sanitize していない。** 単一ユーザーかつ購読先を自分で選んでいる前提。不特定のフィードを扱うようになったら入れること

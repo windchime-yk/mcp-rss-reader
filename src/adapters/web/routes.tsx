@@ -13,6 +13,7 @@ import { Hono } from "hono";
 import type { FC } from "hono/jsx";
 import { FAVICON_SVG } from "./favicon.ts";
 import { Layout } from "./layout.tsx";
+import { noStoreHtml } from "./no-store-html.ts";
 import * as reading from "../../app/reading.ts";
 import { addFeed } from "../../app/subscribing.ts";
 import type { ArticleSummary } from "../../domain/article.ts";
@@ -23,6 +24,8 @@ import { InvalidValueError } from "../../domain/value-object/value-object.ts";
 import { readingDeps, subscribeDeps } from "../../infra/container.ts";
 
 const web = new Hono<{ Bindings: Env }>();
+
+web.use(noStoreHtml);
 
 /**
  * 例外の受け皿。
