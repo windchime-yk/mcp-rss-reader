@@ -289,6 +289,25 @@ function policyWithInterval(intervalMinutes: number) {
   };
 }
 
+describe("保存の失敗", () => {
+  // 保存の完了を待たないと、失敗しても取得は成功扱いになり、記事が入らないことに気付けない
+  const failure = new Error("D1 に書けない");
+
+  it("記事の保存に失敗したら、呼び出し側にそのまま伝わる", async () => {
+    const { deps } = setup(updated([newArticle("g1")]));
+    const feeds = { ...deps.feeds, saveFetchResult: () => Promise.reject(failure) };
+
+    await expect(refreshDueFeeds({ ...deps, feeds }, 1)).rejects.toBe(failure);
+  });
+
+  it("状態だけの保存に失敗したときも、呼び出し側にそのまま伝わる", async () => {
+    const { deps } = setup({ kind: "notModified" });
+    const feeds = { ...deps.feeds, saveStateChange: () => Promise.reject(failure) };
+
+    await expect(refreshDueFeeds({ ...deps, feeds }, 1)).rejects.toBe(failure);
+  });
+});
+
 describe("計測の分離", () => {
   // 受信待ちと CPU を混ぜると「予算内か」を判断できなくなる。
   // 327KB のフィードで fetchMs が 492ms になった実例がある
