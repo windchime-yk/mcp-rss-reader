@@ -15,6 +15,10 @@ function ascii(s: string): ArrayBuffer {
   return a.buffer;
 }
 
+function bytesOf(...b: number[]): ArrayBuffer {
+  return new Uint8Array(b).buffer;
+}
+
 function withBom(bom: number[], rest: string): ArrayBuffer {
   const body = new Uint8Array(ascii(rest));
   const out = new Uint8Array(bom.length + body.length);
@@ -53,12 +57,71 @@ describe("判定順序", () => {
   });
 });
 
+describe("BOM", () => {
+  it("UTF-16 の BOM は Content-Type の指定より優先し、日本語を復元する", () => {
+    const le = decodeFeedBytes(bytesOf(0xff, 0xfe, 0x42, 0x30), "text/xml; charset=euc-jp");
+    expect(le).toEqual({ text: "あ", encoding: "utf-16le", source: "bom", fellBack: false });
+
+    const be = decodeFeedBytes(bytesOf(0xfe, 0xff, 0x30, 0x42), "text/xml; charset=euc-jp");
+    expect(be).toEqual({ text: "あ", encoding: "utf-16be", source: "bom", fellBack: false });
+  });
+
+  it.each([
+    [[0xef, 0xbb, 0x61]],
+    [[0xef, 0x61, 0xbf]],
+    [[0x61, 0xbb, 0xbf]],
+    [[0xff, 0x61]],
+    [[0x61, 0xfe]],
+    [[0xfe, 0x61]],
+    [[0x61, 0xff]],
+  ])("一部だけが一致するバイト列は BOM と判定しない: %j", (b) => {
+    expect(decodeFeedBytes(bytesOf(...b), null).source).toBe("default");
+  });
+
+  it.each([[[0xef, 0xbb, 0xbf]], [[0xff, 0xfe]], [[0xfe, 0xff]]])(
+    "本文が空でも BOM と判定する: %j",
+    (b) => {
+      expect(decodeFeedBytes(bytesOf(...b), null).source).toBe("bom");
+    },
+  );
+
+  it("UTF-8 の BOM がある場合も、指定が無い場合も、フォールバック扱いにしない", () => {
+    expect(decodeFeedBytes(withBom([0xef, 0xbb, 0xbf], "<rss/>"), null).fellBack).toBe(false);
+    expect(decodeFeedBytes(ascii("<rss/>"), null).fellBack).toBe(false);
+  });
+});
+
 describe("ラベルの正規化", () => {
   it("別名を TextDecoder が解る形に寄せる", () => {
     for (const label of ["Shift_JIS", "sjis", "windows-31j", "cp932"]) {
       const r = decodeFeedBytes(ascii("<rss/>"), `text/xml; charset=${label}`);
       expect(r.encoding).toBe("shift_jis");
       expect(r.fellBack).toBe(false);
+    }
+  });
+
+  // 引用符の種類、= の前後の空白、大文字の混在は、どれもフィードによって揺れる。
+  // 空白を含む "shift jis" は、引用符の中を最後まで読めないと解釈できない
+  it.each([
+    ["shift jis", "shift_jis"],
+    ["x-sjis", "shift_jis"],
+    ["ms_kanji", "shift_jis"],
+    ["euc_jp", "euc-jp"],
+    ["x-euc-jp", "euc-jp"],
+    ["ujis", "euc-jp"],
+    ["iso2022jp", "iso-2022-jp"],
+    ["utf8", "utf-8"],
+  ])("別名 %s を %s として、どの書き方でも読む", (label, encoding) => {
+    for (const q of ['"', "'"]) {
+      const header = decodeFeedBytes(ascii("<rss/>"), `text/xml; Charset = ${q}${label}${q}`);
+      expect(header).toMatchObject({ encoding, source: "content-type", fellBack: false });
+
+      const xml = ascii(`<?xml version="1.0" encoding = ${q}${label}${q}?><rss/>`);
+      expect(decodeFeedBytes(xml, null)).toMatchObject({
+        encoding,
+        source: "xml-decl",
+        fellBack: false,
+      });
     }
   });
 
