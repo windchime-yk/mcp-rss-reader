@@ -5,7 +5,7 @@
  * トークンを確実に弾けるかを、実際に鍵を作って署名したトークンで確かめる。
  */
 
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { type Jwk, verifyAccessJwt } from "./access-jwt.ts";
 
 const TEAM = "team.cloudflareaccess.com";
@@ -43,9 +43,11 @@ async function genKey(): Promise<CryptoKeyPair> {
 
 async function sign(
   payload: Record<string, unknown>,
-  opts: { key?: CryptoKey; kid?: string; alg?: string } = {},
+  opts: { key?: CryptoKey; kid?: string | null; alg?: string } = {},
 ): Promise<string> {
-  const header = b64url(JSON.stringify({ alg: opts.alg ?? "RS256", kid: opts.kid ?? "k1" }));
+  // kid に null を渡すと、kid の無いヘッダになる
+  const kid = opts.kid === null ? undefined : (opts.kid ?? "k1");
+  const header = b64url(JSON.stringify({ alg: opts.alg ?? "RS256", kid }));
   const body = b64url(JSON.stringify(payload));
   const sig = await crypto.subtle.sign(
     "RSASSA-PKCS1-v1_5",
@@ -91,6 +93,14 @@ describe("verifyAccessJwt", () => {
     expect(r?.email).toBe("me@example.com");
   });
 
+  it("teamDomain が http:// 付きや末尾 / 付きでも同じ issuer として扱う", async () => {
+    const t = await sign(valid());
+    for (const teamDomain of [`http://${TEAM}`, `${TEAM}/`, `${ISS}//`]) {
+      const r = await verify(t, { teamDomain, aud: AUD });
+      expect(r?.email).toBe("me@example.com");
+    }
+  });
+
   it("aud が文字列でも受け付ける", async () => {
     expect(await verify(await sign({ ...valid(), aud: AUD }))).not.toBeNull();
   });
@@ -123,6 +133,16 @@ describe("verifyAccessJwt", () => {
     expect(await verify(await sign(valid(), { kid: "unknown" }))).toBeNull();
   });
 
+  it("kid の無いトークンは、公開鍵の側に kid が無くても弾く", async () => {
+    const keys = jwks.keys.map((k) => Object.assign({}, k, { kid: undefined }));
+    const r = await verifyAccessJwt(
+      await sign(valid(), { kid: null }),
+      { teamDomain: TEAM, aud: AUD },
+      { now: NOW, fetchJwks: () => Promise.resolve({ keys }) },
+    );
+    expect(r).toBeNull();
+  });
+
   it("別の Access アプリ宛て（aud 違い）は弾く", async () => {
     expect(await verify(await sign({ ...valid(), aud: ["other"] }))).toBeNull();
   });
@@ -139,8 +159,37 @@ describe("verifyAccessJwt", () => {
     expect(await verify(await sign({ ...valid(), nbf: nowSec + 600 }))).toBeNull();
   });
 
+  // 時計のずれは60秒まで許す
+  it("exp は60秒前まで受け付け、それより古ければ弾く", async () => {
+    expect(await verify(await sign({ ...valid(), exp: nowSec - 60 }))).not.toBeNull();
+    expect(await verify(await sign({ ...valid(), exp: nowSec - 61 }))).toBeNull();
+  });
+
+  it("nbf は60秒後まで受け付け、それより先なら弾く", async () => {
+    expect(await verify(await sign({ ...valid(), nbf: nowSec + 60 }))).not.toBeNull();
+    expect(await verify(await sign({ ...valid(), nbf: nowSec + 61 }))).toBeNull();
+  });
+
+  it("正しいトークンの後ろに余分な部分が付いていれば弾く", async () => {
+    expect(await verify(`${await sign(valid())}.x`)).toBeNull();
+  });
+
   it("形式が壊れていれば null（例外にしない）", async () => {
     expect(await verify("a.b")).toBeNull();
     expect(await verify("!!!.@@@.###")).toBeNull();
+  });
+});
+
+describe("公開鍵の取得", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("エラー応答なら、ステータスを含む例外にする", async () => {
+    vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ keys: [] }, { status: 503 })));
+
+    await expect(
+      verifyAccessJwt(await sign(valid()), { teamDomain: TEAM, aud: AUD }, { now: NOW }),
+    ).rejects.toThrow("Access の公開鍵を取得できない: 503");
   });
 });
