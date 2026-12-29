@@ -6,7 +6,8 @@
  * 受け止められているかを、実際のリクエストで確かめる。
  *
  * ハンドラ自体の内容は app/reading.spec.ts が押さえているので、
- * ここは onError の分岐だけを見る。
+ * ここは onError の分岐と、HTTP としての振る舞い（ヘッダ、リダイレクト、
+ * 画面の出し分け）を見る。
  */
 
 import { describe, expect, it } from "vitest";
@@ -191,5 +192,30 @@ describe("購読の追加", () => {
     const { env } = envForAdd(false);
     const res = await post({ url: "https://example.com/feed.xml", title: "" }, env);
     expect(res.headers.get("location")).toBe("/feeds?added=ok");
+  });
+});
+
+describe("HTML のキャッシュ", () => {
+  // 既読は DOM から行を消すだけなので、HTML を持たれると
+  // ブラウザバックで既読前の一覧が出る。no-cache では防げない
+  it.each(["/", "/search?q=%E3%83%86%E3%82%B9%E3%83%88", "/starred", "/feeds"])(
+    "%s はブラウザに保存させない",
+    async (path) => {
+      const res = await web.request(path, {}, fakeEnv());
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toContain("text/html");
+      expect(res.headers.get("cache-control")).toBe("no-store");
+    },
+  );
+
+  it("エラー画面も保存させない（onError を通っても付く）", async () => {
+    const res = await web.request(`/articles/${BAD}`, {}, fakeEnv());
+    expect(res.status).toBe(404);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("ファビコンのキャッシュは残す", async () => {
+    const res = await web.request("/favicon.svg", {}, fakeEnv());
+    expect(res.headers.get("cache-control")).toBe("public, max-age=86400");
   });
 });
