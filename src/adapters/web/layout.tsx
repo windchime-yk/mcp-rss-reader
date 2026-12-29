@@ -118,6 +118,9 @@ form.add-feed .note {
   .row.leaving { transition: none; }
 }
 
+/* スター一覧で★を外した行。取り消せるよう、ボタンは薄くしない */
+.row.unstarred .row-title, .row.unstarred .row-meta { opacity: 0.45; }
+
 .empty { padding: 48px 0; color: var(--muted); }
 .empty p { margin: 0 0 8px; }
 
@@ -163,22 +166,28 @@ document.addEventListener("click", async (ev) => {
   try {
     const res = await fetch("/api/articles/" + id + "/" + act, { method: "POST" });
     if (!res.ok) throw new Error(await res.text());
+    const result = await res.json();
+    showUnread(result.unread);
     if (act === "read" && row) {
       // 高さを固定してから畳む（auto からは遷移できない）
       row.style.height = row.offsetHeight + "px";
       requestAnimationFrame(() => row.classList.add("leaving"));
       row.addEventListener("transitionend", () => row.remove(), { once: true });
       setTimeout(() => row.remove(), 400);
-      bumpCount(-1);
     } else if (act === "star") {
-      const on = btn.getAttribute("aria-pressed") !== "true";
+      const on = result.starred;
       btn.setAttribute("aria-pressed", String(on));
       // スター済みは未読から外れる仕様なので、未読一覧では行も消す
       if (on && row && document.body.dataset.view === "unread") {
         row.style.height = row.offsetHeight + "px";
         requestAnimationFrame(() => row.classList.add("leaving"));
         setTimeout(() => row.remove(), 400);
-        bumpCount(-1);
+      } else {
+        // スター一覧では消さずに薄くする。押し直せば戻せる
+        if (row && document.body.dataset.view === "starred") {
+          row.classList.toggle("unstarred", !on);
+        }
+        btn.disabled = false;
       }
     }
   } catch (e) {
@@ -187,10 +196,9 @@ document.addEventListener("click", async (ev) => {
   }
 });
 
-function bumpCount(delta) {
+function showUnread(n) {
   const el = document.querySelector("[data-unread-count]");
   if (!el) return;
-  const n = Math.max(0, Number(el.dataset.unreadCount) + delta);
   el.dataset.unreadCount = String(n);
   el.textContent = n + " unread";
 }
