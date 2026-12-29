@@ -136,12 +136,14 @@ pnpm dev
 | 整形 | `pnpm format` |
 | 型チェック | `pnpm typecheck` |
 | テスト | `pnpm test` |
+| ミューテーションテスト（全体） | `pnpm test:mutation` |
+| ミューテーションテスト（main との差分だけ） | `pnpm test:mutation --since origin/main` |
 | ビルド | `pnpm build` |
 | デプロイ | `pnpm deploy` |
 | ログ（Workers Logs） | `pnpm tail` |
 | 本番の D1 に SQL を流す | `pnpm db:console "SELECT ..."` |
 
-PR と main への push では、GitHub Actions が `pnpm check`・`pnpm build`・デプロイの dry-run を実行する。
+PR と main への push では、GitHub Actions が `pnpm check`・`pnpm build`・デプロイの dry-run を実行する。ミューテーションテストは別のワークフローで動き、生き残った変異があっても失敗にはしない。
 
 ## ライセンス
 

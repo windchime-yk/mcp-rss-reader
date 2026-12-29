@@ -1,0 +1,39 @@
+# ミューテーションテスト。実装をわざと書き換え、テストが落ちるかを見る。
+#
+# 結果を見るためのもので、生き残った変異があっても失敗にはしない。
+# PR では差分だけを対象にし、検出できなかった変異を差分に注釈する。
+# main への push では全体を実行し、PR が使うキャッシュを作る。
+name: Mutation testing
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/setup@v3
+        with:
+          cache: true
+          require-lockfile: true
+
+      # 型エラーになる変異を除く判定に、生成された Env の型が要る
+      - run: pnpm cf-typegen
+
+      # package.json で入れた mutator を使う。比較元のコミットの取得と .mutator/ の
+      # キャッシュは Action が行う
+      - uses: mizchi/mutator@v0.5.15

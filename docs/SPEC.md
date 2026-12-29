@@ -154,11 +154,16 @@ MCP 2026-07-28 仕様でプロトコルコアがステートレス化された�
 | 整形 | `pnpm format`（oxfmt。Markdown は対象外） |
 | 型検査 | `pnpm typecheck`（`cf workers types` で型を生成してから `oxlint --type-aware --type-check`） |
 | テスト | `pnpm test`（vitest） |
+| ミューテーションテスト | `pnpm test:mutation`（`@mizchi/mutator`） |
 | 開発サーバー | `pnpm dev`（`cf dev`。Vite と `@cloudflare/vite-plugin` で動く） |
 | デプロイ | main へのマージで Workers Builds が実行（`npx cf build` → `npx cf deploy --prebuilt`）。手元からは `pnpm deploy` |
 | ログ | `pnpm tail`（`cf observability tail`。Workers Logs が有効であること） |
 
-型検査は `tsc --noEmit` ではなく oxlint の型認識モードで行う。`oxlint-tsgolint` が typescript-go を同梱しているため、`typescript` パッケージへの依存を持たない。この機能は Oxc 公式で experimental 扱いである点に留意する。
+型検査は `tsc --noEmit` ではなく oxlint の型認識モードで行う。`oxlint-tsgolint` が typescript-go を同梱しているため、型検査に `typescript` パッケージは使わない。この機能は Oxc 公式で experimental 扱いである点に留意する。
+
+**ミューテーションテストは、テストの抜けを見つけるために使う。** 合否の基準にはせず、`pnpm check` にも含めない。書き換えても動作が変わらない変異があり、スコア 100% は目標にならないため。対象は `src/` 全体で、テストの無いファイルも抜けとして見えるように除外しない。
+
+`typescript` を devDependencies に入れているのは `@mizchi/mutator` のため。型エラーになる変異を実行前に除くのに使う。
 
 ---
 

@@ -15,6 +15,7 @@
     "db:seed:local": "node seed/generate.ts > seed/local.sql && cf d1 raw 08e1f7a4-46db-40d3-9294-cd4072506db4 --local --sql=\"$(cat seed/local.sql)\"",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:mutation": "mutator",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "format": "oxfmt",
@@ -32,11 +33,13 @@
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2.2.0",
+    "@mizchi/mutator": "^0.5.15",
     "@types/node": "^26.2.0",
     "cf": "^1.2.0",
     "oxfmt": "^0.62.0",
     "oxlint": "^1.77.0",
     "oxlint-tsgolint": "^7.0.2001",
+    "typescript": "^7.1.2",
     "vite": "^8.2.1",
     "vitest": "^4.1.10"
   },
