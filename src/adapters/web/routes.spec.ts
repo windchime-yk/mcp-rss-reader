@@ -219,3 +219,61 @@ describe("HTML のキャッシュ", () => {
     expect(res.headers.get("cache-control")).toBe("public, max-age=86400");
   });
 });
+
+/** 記事1件と未読数に応じる D1。UPDATE のあとに数えたかも確かめられる */
+function envForUpdate(): Env {
+  let updated = false;
+  const stmt = {
+    bind: () => stmt,
+    first: () =>
+      Promise.resolve({
+        id: TARGET,
+        feed_id: "01KZJJ4F00FEED000000000001",
+        dedup_key: "g1",
+        url: "https://example.com/1",
+        title: "テスト記事",
+        body_html: null,
+        body_text: null,
+        published_at: null,
+        fetched_at: "2026-08-08T12:00:00.000Z",
+        read_at: null,
+        starred_at: "2026-08-08T12:00:00.000Z",
+        feed_title: null,
+        n: updated ? 7 : 6,
+      }),
+    all: () => Promise.resolve({ results: [{ id: TARGET }] }),
+    run: () => {
+      updated = true;
+      return Promise.resolve({ meta: { changes: 1 } });
+    },
+  };
+  const env = { DB: { prepare: () => stmt } };
+  // テスト用のスタブ
+  // oxlint-disable-next-line no-unsafe-type-assertion
+  return env as unknown as Env;
+}
+
+const TARGET = ArticleId.generate().value;
+
+describe("更新 API は操作後の未読数を返す", () => {
+  // 未読に戻るかは既読済みかどうかで決まるので、画面側では計算できない
+  it("既読", async () => {
+    const res = await web.request(
+      `/api/articles/${TARGET}/read`,
+      { method: "POST" },
+      envForUpdate(),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ unread: 7 });
+  });
+
+  it("スターのトグル", async () => {
+    const res = await web.request(
+      `/api/articles/${TARGET}/star`,
+      { method: "POST" },
+      envForUpdate(),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ starred: false, unread: 7 });
+  });
+});
