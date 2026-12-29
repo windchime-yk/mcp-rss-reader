@@ -1,4 +1,16 @@
 {
+  "1ax9qwncouk": {
+    "reason": "equivalent: 正規表現が先頭に固定されていないので、前に文字が付いても結果は同じ",
+    "where": "src/lib/decode-feed.ts:52:11 \"\" -> \"Stryker was here!\""
+  },
+  "1giwsksv2c2": {
+    "reason": "equivalent: 短いバイト列では範囲外が undefined になり、後の比較で一致しない",
+    "where": "src/lib/decode-feed.ts:78:7 bytes.length >= 2 -> true"
+  },
+  "1hn8rg9a0e8": {
+    "reason": "equivalent: 短いバイト列では範囲外が undefined になり、後の比較で一致しない",
+    "where": "src/lib/decode-feed.ts:75:7 bytes.length >= 2 -> true"
+  },
   "1hwrmwbc56w": {
     "reason": "equivalent: 部分が3つあることを確かめた後なので、既定値は使われない",
     "where": "src/adapters/access-jwt.ts:77:30 \"\" -> \"Stryker was here!\""
@@ -27,6 +39,10 @@
     "reason": "equivalent: オブジェクト以外が通っても、null は直後の検査で、ほかは alg か iss の検査で弾かれ、結果は同じ null になる",
     "where": "src/adapters/access-jwt.ts:51:10 typeof v === \"object\" && v !== null -> (typeof v === \"object\" || v !== null)"
   },
+  "d6yjw6tx85": {
+    "reason": "equivalent: 短いバイト列では範囲外が undefined になり、後の比較で一致しない",
+    "where": "src/lib/decode-feed.ts:72:7 bytes.length >= 3 -> true"
+  },
   "fy44r5feck": {
     "reason": "equivalent: 公開鍵を書き出せるかどうかは、検証の結果に影響しない",
     "where": "src/adapters/access-jwt.ts:96:7 false -> true"
@@ -38,6 +54,10 @@
   "h5q7yrwhen": {
     "reason": "equivalent: オブジェクト以外が通っても、null は直後の検査で、ほかは alg か iss の検査で弾かれ、結果は同じ null になる",
     "where": "src/adapters/access-jwt.ts:51:10 typeof v === \"object\" && v !== null && !Array.isArray(v) -> ((typeof v === \"object\" && v !== null) || !Array.isArray(v))"
+  },
+  "j3ii08a66l": {
+    "reason": "equivalent: 正規表現で取り出した時点で、前後に空白は無い",
+    "where": "src/lib/decode-feed.ts:17:13 raw .trim() -> raw"
   },
   "jw63bkvy0a": {
     "reason": "equivalent: オブジェクト以外が通っても、null は直後の検査で、ほかは alg か iss の検査で弾かれ、結果は同じ null になる",
