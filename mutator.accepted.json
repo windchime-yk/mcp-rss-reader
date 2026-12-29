@@ -1,0 +1,54 @@
+{
+  "1hwrmwbc56w": {
+    "reason": "equivalent: 部分が3つあることを確かめた後なので、既定値は使われない",
+    "where": "src/adapters/access-jwt.ts:77:30 \"\" -> \"Stryker was here!\""
+  },
+  "1lhsw0xqvp1": {
+    "reason": "equivalent: 部分が3つあることを確かめた後なので、既定値は使われない",
+    "where": "src/adapters/access-jwt.ts:77:14 \"\" -> \"Stryker was here!\""
+  },
+  "1rzvqfj17s4": {
+    "reason": "equivalent: オブジェクト以外が通っても、null は直後の検査で、ほかは alg か iss の検査で弾かれ、結果は同じ null になる",
+    "where": "src/adapters/access-jwt.ts:51:10 typeof v === \"object\" && v !== null && !Array.isArray(v) -> true"
+  },
+  "27vdnp9ufcn": {
+    "reason": "equivalent: オブジェクト以外が通っても、null は直後の検査で、ほかは alg か iss の検査で弾かれ、結果は同じ null になる",
+    "where": "src/adapters/access-jwt.ts:51:10 typeof v === \"object\" && v !== null -> true"
+  },
+  "2dk2ze20gtn": {
+    "reason": "equivalent: 部分が3つあることを確かめた後なので、既定値は使われない",
+    "where": "src/adapters/access-jwt.ts:77:22 \"\" -> \"Stryker was here!\""
+  },
+  "2e1l8htj0n4": {
+    "reason": "equivalent: オブジェクト以外が通っても、null は直後の検査で、ほかは alg か iss の検査で弾かれ、結果は同じ null になる",
+    "where": "src/adapters/access-jwt.ts:51:10 typeof v === \"object\" -> true"
+  },
+  "2esj0r9tfpr": {
+    "reason": "equivalent: オブジェクト以外が通っても、null は直後の検査で、ほかは alg か iss の検査で弾かれ、結果は同じ null になる",
+    "where": "src/adapters/access-jwt.ts:51:10 typeof v === \"object\" && v !== null -> (typeof v === \"object\" || v !== null)"
+  },
+  "fy44r5feck": {
+    "reason": "equivalent: 公開鍵を書き出せるかどうかは、検証の結果に影響しない",
+    "where": "src/adapters/access-jwt.ts:96:7 false -> true"
+  },
+  "g81zvnvlu2": {
+    "reason": "equivalent: オブジェクト以外が通っても、null は直後の検査で、ほかは alg か iss の検査で弾かれ、結果は同じ null になる",
+    "where": "src/adapters/access-jwt.ts:51:35 v !== null -> true"
+  },
+  "h5q7yrwhen": {
+    "reason": "equivalent: オブジェクト以外が通っても、null は直後の検査で、ほかは alg か iss の検査で弾かれ、結果は同じ null になる",
+    "where": "src/adapters/access-jwt.ts:51:10 typeof v === \"object\" && v !== null && !Array.isArray(v) -> ((typeof v === \"object\" && v !== null) || !Array.isArray(v))"
+  },
+  "jw63bkvy0a": {
+    "reason": "equivalent: オブジェクト以外が通っても、null は直後の検査で、ほかは alg か iss の検査で弾かれ、結果は同じ null になる",
+    "where": "src/adapters/access-jwt.ts:50:61 { return typeof v === \"object\" && v !== null && !Array.isAr… -> { return true; }"
+  },
+  "kjddl6mh6i": {
+    "reason": "equivalent: atob は末尾の = が無くても同じ結果になる",
+    "where": "src/adapters/access-jwt.ts:46:43 b64.length % 4 -> b64.length * 4"
+  },
+  "rrlve3kxyj": {
+    "reason": "equivalent: atob は末尾の = が無くても同じ結果になる",
+    "where": "src/adapters/access-jwt.ts:46:26 \"=\" -> \"\""
+  }
+}
