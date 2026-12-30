@@ -218,3 +218,37 @@ describe("dedup_key の導出（規則は DedupKey が持つ）", () => {
     expect(keyOf("https://example.com/1?utm_source=a")).toBe(keyOf("https://example.com/1"));
   });
 });
+
+describe("ルート要素の確認", () => {
+  it.each([
+    ["HTML", "<!doctype html><html><body><p>not found</p></body></html>"],
+    ["item を含む HTML", "<html><item><link>https://example.com/1</link></item></html>"],
+    ["フィードを内側に含む HTML", `<html><body>${rss(entries(1))}</body></html>`],
+    ["空文字列", ""],
+    ["タグの無いテキスト", "Service Unavailable"],
+    ["バイナリ", "\u0089PNG\r\n\u001a\n\u0000\u0000\u0000\rIHDR\ufffd\ufffd"],
+  ])("フィードでなければ例外にする（%s）", (_, body) => {
+    expect(() => parseFeed(body, new Set())).toThrow("フィードではない応答");
+  });
+
+  it.each([
+    ["RSS", rss("")],
+    ["Atom", atom("")],
+    [
+      "RSS 1.0",
+      `<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><channel><title>ブログ</title></channel></rdf:RDF>`,
+    ],
+  ])("記事が0件でも、ルート要素があれば成功にする（%s）", (_, body) => {
+    const r = parseFeed(body, new Set());
+    expect(r.items).toHaveLength(0);
+    expect(r.scanned).toBe(0);
+  });
+
+  it("RSS 1.0 の、channel の外に並ぶ item を拾う", () => {
+    const r = parseFeed(
+      `<rdf:RDF><channel><title>ブログ</title></channel>${entries(2)}</rdf:RDF>`,
+      new Set(),
+    );
+    expect(r.items.map((item) => item.guid)).toEqual(["g0", "g1"]);
+  });
+});

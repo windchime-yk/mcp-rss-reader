@@ -145,6 +145,20 @@ describe("結果の翻訳", () => {
     );
     expect(await run()).toEqual({ kind: "parseError", message });
   });
+
+  it.each([
+    ["HTML", "<!doctype html><html><body><p>not found</p></body></html>"],
+    ["空", ""],
+    ["バイナリ", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff])],
+  ])("200 でも、フィードでない応答は parseError（%s）", async (_, body) => {
+    stubFetch(() => new Response(body));
+    expect(await run()).toMatchObject({ kind: "parseError" });
+  });
+
+  it("記事が0件のフィードは updated", async () => {
+    stubFetch(() => new Response(rss("")));
+    expect(updated(await run()).articles).toEqual([]);
+  });
 });
 
 describe("取り込み", () => {
