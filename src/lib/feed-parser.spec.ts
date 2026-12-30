@@ -148,6 +148,28 @@ describe("既知記事での打ち切り", () => {
   });
 });
 
+describe("走査数の上限", () => {
+  it("URL の無い記事だけが続いても、既定の1,000件で止まる", () => {
+    const r = parseFeed(rss("<item><title>リンクなし</title></item>".repeat(1001)), new Set());
+    expect(r.scanned).toBe(1000);
+    expect(r.skipped).toBe(1000);
+  });
+
+  it("取り込み済みの記事で上限に達しても止まる", () => {
+    // 新着と交互に並ぶと、既知3件連続の打ち切りは効かない
+    const known = new Set(["g1", "g3", "g5"]);
+    const r = parseFeed(rss(entries(10)), known, { maxScan: 4 });
+    expect(r.scanned).toBe(4);
+    expect(r.items.map((item) => item.guid)).toEqual(["g0", "g2"]);
+  });
+
+  it("新着だけでも上限で止まる", () => {
+    const r = parseFeed(rss(entries(10)), new Set(), { maxScan: 4 });
+    expect(r.scanned).toBe(4);
+    expect(r.items).toHaveLength(4);
+  });
+});
+
 describe("上限を超える大きさのフィード（feed-fetcher の設定）", () => {
   const big = rss(entries(20));
   const MAX = 5;
