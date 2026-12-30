@@ -29,9 +29,6 @@ const USER_AGENT = "mcp-rss-reader/0.1";
  */
 const MAX_NEW_ITEMS_PER_TICK = 50;
 
-/** 計測値は小数2桁で十分。ログが読みにくくなるのを避ける */
-const ms = (from: number, to: number) => Number((to - from).toFixed(2));
-
 export function createFeedFetcher(): FeedFetcher {
   return {
     async fetch(feed: Feed, knownKeys: Set<string>): Promise<FetchedFeed> {
@@ -54,21 +51,12 @@ export function createFeedFetcher(): FeedFetcher {
       if (!res.ok) return { kind: "httpError", status: res.status };
 
       try {
-        // 本文の受信待ちは CPU time に含まれない。デコードと混ぜると
-        // 「CPU が予算内か」を数字で判断できなくなるので、ここで区切る
-        const t0 = performance.now();
         const buffer = await res.arrayBuffer();
-        const t1 = performance.now();
-
         const decoded = decodeFeedBytes(buffer, res.headers.get("content-type"));
-        const t2 = performance.now();
-
         const parsed = parseFeed(decoded.text, knownKeys, {
           maxItems: MAX_NEW_ITEMS_PER_TICK,
         });
-        const t3 = performance.now();
 
-        // stripTags はここで走る。件数ぶん効くので計測から外さない
         const articles: NewArticle[] = parsed.items.map((it) => ({
           feedId: feed.id,
           dedupKey: it.dedupKey,
@@ -80,7 +68,6 @@ export function createFeedFetcher(): FeedFetcher {
           // 生のまま保存すると SQL で並び替えられない
           publishedAt: Instant.parseNullable(it.publishedAt),
         }));
-        const t4 = performance.now();
 
         return {
           kind: "updated",
@@ -95,11 +82,6 @@ export function createFeedFetcher(): FeedFetcher {
             skipped: parsed.skipped,
             stoppedEarly: parsed.stoppedEarly,
             isAtom: parsed.isAtom,
-            fetchMs: ms(t0, t1),
-            decodeMs: ms(t1, t2),
-            parseMs: ms(t2, t3),
-            stripMs: ms(t3, t4),
-            cpuMs: ms(t1, t4),
           },
         };
       } catch (e) {

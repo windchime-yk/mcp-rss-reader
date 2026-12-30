@@ -17,7 +17,13 @@ import {
   type FetchPolicy,
   DEFAULT_POLICY,
 } from "../domain/feed.ts";
-import type { Clock, FeedFetcher, FeedRepository, ArticleRepository } from "../domain/ports.ts";
+import type {
+  ArticleRepository,
+  Clock,
+  FeedFetcher,
+  FeedRepository,
+  FetchDiagnostics,
+} from "../domain/ports.ts";
 import { Instant } from "../domain/value-object/instant.ts";
 
 export interface RefreshDeps {
@@ -36,7 +42,9 @@ export interface RefreshReport {
   outcome: FetchOutcome["kind"];
   newItems: number;
   justDisabled: boolean;
-  diagnostics?: Record<string, unknown>;
+  /** 失敗の理由。成功なら null */
+  error: string | null;
+  diagnostics?: FetchDiagnostics;
 }
 
 export async function refreshDueFeeds(d: RefreshDeps, perTick: number): Promise<RefreshReport[]> {
@@ -74,6 +82,7 @@ export async function refreshDueFeeds(d: RefreshDeps, perTick: number): Promise<
       outcome: outcome.kind,
       newItems: fetched.kind === "updated" ? fetched.articles.length : 0,
       justDisabled: change.justDisabled,
+      error: change.lastError,
       diagnostics: fetched.kind === "updated" ? fetched.diagnostics : undefined,
     });
   }
