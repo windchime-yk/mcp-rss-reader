@@ -194,8 +194,6 @@ export function parseFeed(
       bodyHtml: draft.body,
       publishedAt: draft.date,
     });
-
-    if (items.length >= maxItems || scanned >= maxScan) throw ABORT;
   }
 
   parser = new Parser(
@@ -255,6 +253,8 @@ export function parseFeed(
           if (localName(name) === itemTagLocal) {
             inItem = false;
             finalizeItem();
+            // 捨てた記事や取り込み済みの記事でも効くよう、確定処理の外で判定する
+            if (items.length >= maxItems || scanned >= maxScan) throw ABORT;
           }
           return;
         }
