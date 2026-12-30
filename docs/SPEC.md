@@ -267,7 +267,7 @@ Cron は `* * * * *`（毎分）を1本だけ登録し、1回の起動で処理�
 2. `ETag` / `If-Modified-Since` を付けて取得
 3. `304 Not Modified` なら記事処理をスキップ（失敗として数えない）
 
-> **両方を送る実装にしてあるのが効いている。** 実測した Cloudflare Blog の RSS は `ETag` を返さず `Last-Modified` だけを返した。片方しか見ていなければ毎回 327KB を取得し直すことになる。304 なら本文の受信もデコードもパースも走らないので、毎分の Cron は実質ゼロコストで回る（`diagnostics` も付かない）。2026-12 時点で購読している8本はすべて `ETag` を返し、うち5本は `Last-Modified` も返す。ただし2本は `ETag` を返すのに 304 にならず、毎回全文を取得している。
+> **`ETag` と `Last-Modified` は両方送る。** 片方しか返さない配信元があり、片方だけに頼ると毎回全文を取得し直すことになる。304 なら本文の受信もデコードもパースも走らない（`diagnostics` も付かない）。`ETag` を返しても 304 にならない配信元もあり、その場合は毎回全文を取得する。
 4. SAX パースで必要フィールドだけ抽出し、`dedup_key` で衝突を見て新規のみ ULID を発行して insert
 5. 成功時は `consecutive_failures = 0`、`next_fetch_at = now + 取得間隔`
 
@@ -302,7 +302,7 @@ Cron の起動は毎回コールドに近いので、効くのは初回側の 5.
 
 **本番の CPU time は Workers Logs の `cpuTimeMs` で見る。** コードの中では測れない。本番の Workers は Spectre 対策で I/O のときしか時計が進まず、`performance.now()` で計算を挟んでも差は常に 0 になる（ローカルでは進むので気付きにくい）。上の表がローカルの値なのはこのため。
 
-本番の Cron の実測（2026-12、フィード8本、約7日・9,936回）では、10ms を超えたのが208回（約2%）、最大 33ms で、打ち切り（`exceededCpu`）は0回だった。`cpuTimeMs` は起動全体の値で、上の表に無い D1 や fetch の呼び出しの処理も含む。たまの超過は許されるが、超過が続くと打ち切られる。フィードを増やしたら見直すこと。
+`cpuTimeMs` は起動全体の値で、上の表に無い D1 や fetch の呼び出しの処理も含む。たまに 10ms を超えるのは許されるが、超過が続くと打ち切られる（`exceededCpu`）。フィードを増やしたら見直すこと。
 
 **この方式を採る理由**：Cron Trigger の CPU time は無料プランで 10ms。`fetch()` や D1 クエリの待ち時間は CPU time に含まれないが、XML パースは丸ごと乗る。20本を一括処理すると10msを大幅に超える。加えて Cron は失敗しても自動リトライされないが、1本ずつなら CPU 超過で落ちても `next_fetch_at` が進んでいないため次のティックが自然に拾い、リトライ不在を設計で埋められる。
 
@@ -559,16 +559,7 @@ domains: ["rss.whyk.dev"],
 
 ### 未確認
 
-- **実在する Shift_JIS / EUC-JP のフィード**：購読中の8本はすべて UTF-8。合成したデータでは下記のとおり確認済み
-
-### 解決済み
-
-- ~~**MCP SDK**：`createMcpHandler` の API~~ → 確認済み。末尾に記載。`agents` ではなく `@modelcontextprotocol/server` の同名関数を使う
-- ~~**CPU time の実測**~~ → 実測済み。「CPU time の実測」を参照。本番ではたまに 10ms を超えるが、打ち切りは起きていない
-- ~~**他フィードの `ETag` 対応状況**~~ → 購読中の8本はすべて `ETag` を返す。「取得フロー（Cron）」を参照
-- ~~**D1 batch の各文がクエリ数にカウントされるか**~~ → されない。`db.batch()` は中の文数によらず1クエリと数える（[D1 の制限](https://developers.cloudflare.com/d1/platform/limits/)）
-- ~~**`TextDecoder` が Shift_JIS / EUC-JP を通すか**~~ → 通す。workerd で Shift_JIS・Windows-31J・EUC-JP・ISO-2022-JP を、XML 宣言と `Content-Type` の両方で確認した
-- ~~**`FETCH_INTERVAL_MIN` が未配線**~~ → `container.ts` で読んで取得ポリシーに渡すよう修正済み
+- **実在する Shift_JIS / EUC-JP のフィード**：合成したデータでは workerd で読めることを確認済み
 
 ---
 
