@@ -51,6 +51,9 @@ export interface ParseOptions {
 /** 中断用のセンチネル。write() の外で捕まえる。 */
 const ABORT = Symbol("abort-parse");
 
+/** フィードのルート要素（ローカル名）。rdf は RSS 1.0 の rdf:RDF */
+const FEED_ROOTS = new Set(["rss", "feed", "rdf"]);
+
 /** 本文候補の優先度。大きいほど優先。 */
 const BODY_PRIORITY: Record<string, number> = {
   encoded: 3, // content:encoded (RSS)
@@ -92,6 +95,10 @@ function emptyDraft(): Draft {
   };
 }
 
+/**
+ * フィードを解析する。ルート要素がフィードのものでなければ例外を投げる。
+ * HTML や空の応答を「記事0件の成功」にすると、配信が止まっても気付けない。
+ */
 export function parseFeed(
   xml: string,
   knownKeys: Set<string>,
@@ -109,6 +116,7 @@ export function parseFeed(
   let isAtom = false;
 
   // --- 状態
+  let rootFound = false;
   let inItem = false;
   let itemTagLocal = ""; // "item" | "entry"
   let stack: string[] = []; // item 内のタグスタック（ローカル名）
@@ -201,6 +209,13 @@ export function parseFeed(
       onopentag(name, attribs) {
         const local = localName(name);
 
+        if (!rootFound) {
+          // 最初の要素で決まる。フィードでなければ残りは読まない
+          if (!FEED_ROOTS.has(local)) throw ABORT;
+          rootFound = true;
+          return;
+        }
+
         if (!inItem) {
           if (local === "item" || local === "entry") {
             inItem = true;
@@ -280,6 +295,10 @@ export function parseFeed(
   } catch (e) {
     if (e !== ABORT) throw e;
     // 中断。parser.end() は呼ばない
+  }
+
+  if (!rootFound) {
+    throw new Error("フィードではない応答（rss / feed / rdf:RDF が見つからない）");
   }
 
   return { items, stoppedEarly, scanned, skipped, isAtom };
